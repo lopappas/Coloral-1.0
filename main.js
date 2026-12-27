@@ -687,9 +687,9 @@ const isAppleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const SPEECH_START_TIMEOUT = 4500;
 const SPEECH_LISTEN_TIMEOUT = 2500;
+const SPEECH_AUDIO_START_FALLBACK_MS = 750;
 let activeSpeech = null;
 let openingPending = false;
-let deferAppleSpeechStart = true;
 let contextualBiasingUnavailable = false;
 let contextualBiasingConfigured = false;
 let speechFeedbackTimer = null;
@@ -742,7 +742,7 @@ function showSpeechFeedback(message, state) {
 
 function speechFailureMessage(error) {
   const messages = {
-    "no-speech": "No words said — no speech detected.",
+    "no-speech": "No speech detected — browser reported no-speech.",
     "aborted": "Recording cancelled.",
     "audio-capture": "Microphone audio could not be captured.",
     "not-allowed": "Microphone access denied or blocked.",
@@ -758,10 +758,11 @@ function speechFailureMessage(error) {
 function showSpeechOutcome(session, abort) {
   if (session.feedback) return; // A captured result is already being displayed.
   const message = session.failure ||
-    (session.noSpeech ? "No words said — no speech detected." :
+    (session.noSpeech ? "No speech detected — browser reported no-speech." :
       session.speechDetected || session.undetermined ? "Indeterminate — speech could not be recognized." :
-      !session.ready || abort ? "Indeterminate — recording ended without a result." :
-      "No words said — no speech detected.");
+      session.audioStartedAt === null && session.captureEvidenceAt === null ?
+        "No result — microphone capture was not confirmed." :
+        "No result — recognition ended without returning text.");
   showSpeechFeedback(message, "error");
 }
 
@@ -780,21 +781,50 @@ function applySpeechColor(session, color) {
 // Log one recognition outcome for each recording, independently of color selection.
 function logVoiceCommand(session, abort) {
   const outcome = session.commandTranscript ||
-    (session.speechDetected || session.undetermined || (!session.noSpeech && (!session.ready || abort))
-      ? "Indeterminate" : "no words said");
+    (session.noSpeech && !session.speechDetected && !session.undetermined
+      ? "no words said" : "Indeterminate");
   console.log("Voice command: " + outcome);
+}
+
+// Browser event timestamps are relative to the actual Record gesture.
+// A capture duration is exact only when both audio events are available.
+function logSpeechTiming(session) {
+  const relative = timestamp => timestamp === null ? null : Math.round(timestamp - session.requestedAt);
+  const measured = session.audioStartedAt !== null && session.audioEndedAt !== null;
+  const estimatedStart = session.audioStartedAt ?? session.readyAt;
+  const estimatedEnd = session.audioEndedAt ?? session.stopRequestedAt ?? session.finishedAt;
+  console.log("Speech timing (ms):", {
+    recognitionStartCallMs: relative(session.startCalledAt),
+    serviceStartMs: relative(session.serviceStartedAt),
+    microphoneStartupMs: relative(session.audioStartedAt),
+    microphoneStartupEstimateMs: session.audioStartedAt === null ? relative(session.readyAt) : null,
+    readySource: session.readySource,
+    captureDurationMs: measured ? Math.max(0, Math.round(session.audioEndedAt - session.audioStartedAt)) : null,
+    captureDurationEstimateMs: !measured && estimatedStart !== null ?
+      Math.max(0, Math.round(estimatedEnd - estimatedStart)) : null,
+    speechDetectedMs: relative(session.speechStartedAt),
+    resultMs: relative(session.resultAt),
+    audioEndMs: relative(session.audioEndedAt),
+    stopRequestedMs: relative(session.stopRequestedAt),
+    sessionEndMs: relative(session.finishedAt),
+    browserError: session.browserError,
+    outcome: session.commandTranscript || session.failure || (session.noSpeech ? "no-speech" : "no result")
+  });
 }
 
 function finishSpeech(session, { abort = false } = {}) {
   if (activeSpeech !== session) return;
   activeSpeech = null;
+  session.finishedAt = performance.now();
   clearTimeout(session.watchdog);
   clearTimeout(session.listenTimer);
+  clearTimeout(session.audioStartFallback);
   setRecordingStarting(false);
   setRecordingIndicator(false);
   if (session.mode === "record") {
     setMusicDucked(false);
     logVoiceCommand(session, abort);
+    logSpeechTiming(session);
     showSpeechOutcome(session, abort);
   }
   if (abort && session.recognition) {
@@ -811,7 +841,7 @@ function armSpeechWatchdog(session, duration) {
   clearTimeout(session.watchdog);
   session.watchdog = setTimeout(() => {
     if (activeSpeech === session) {
-      session.failure = session.ready ? "Recognition timed out while processing." : "Microphone did not start in time.";
+      session.failure = session.ready || session.captureEvidenceAt !== null ? "Recognition timed out while processing." : "Microphone did not start in time.";
       finishSpeech(session, { abort: true });
     }
   }, duration);
@@ -820,8 +850,10 @@ function armSpeechWatchdog(session, duration) {
 // Stop gracefully so final recognition results, including an early manual
 // stop, can still be processed. The watchdog handles missing browser events.
 function endSpeechCapture(session) {
-  if (activeSpeech !== session || session.stopping) return;
+  if (activeSpeech !== session || session.stopping || session.audioEndedAt !== null) return;
   session.stopping = true;
+  session.stopRequestedAt = performance.now();
+  clearTimeout(session.audioStartFallback);
   clearTimeout(session.listenTimer);
   clearTimeout(session.watchdog);
   setRecordingStarting(false);
@@ -880,13 +912,37 @@ function beginSpeech(session) {
     speech.maxAlternatives = session.mode === "record" ? 3 : 1;
 
     const current = () => activeSpeech === session;
-    const markReady = () => {
-      if (!current() || session.mode !== "record" || session.ready) return;
+    const markReady = (source) => {
+      if (!current() || session.mode !== "record" || session.stopping || session.audioEndedAt !== null) return;
+      const now = performance.now();
+      if (source !== "service-start fallback") session.captureEvidenceAt ??= now;
+      // If the true audio-start event arrives after a fallback, grant the full
+      // recording window from that event, rather than from the estimate.
+      const confirmedUpgrade = session.ready && source === "audiostart" && session.readySource !== "audiostart";
+      if (session.ready && !confirmedUpgrade) {
+        if (session.readySource === "service-start fallback" && source !== "service-start fallback") {
+          session.readySource = source + " (after estimated start)";
+          if (!session.feedback && !session.speechEnded) showSpeechFeedback("Listening…", "listening");
+        }
+        return;
+      }
       session.ready = true;
-      setRecordingStarting(false);
-      setRecordingIndicator(true);
-      showSpeechFeedback("Listening…", "listening");
+      session.readyAt = now;
+      session.readySource = source;
+      clearTimeout(session.audioStartFallback);
       clearTimeout(session.watchdog);
+      clearTimeout(session.listenTimer);
+      setRecordingStarting(false);
+      if (confirmedUpgrade) {
+        // Restart the existing 2.5-second ring animation with the confirmed timer.
+        setRecordingIndicator(false);
+        void recordButton.offsetWidth;
+      }
+      setRecordingIndicator(true);
+      if (!session.feedback && !session.speechEnded) {
+        showSpeechFeedback(source === "service-start fallback" ?
+          "Listening… (audio start unconfirmed)" : "Listening…", "listening");
+      }
       session.listenTimer = setTimeout(() => endSpeechCapture(session), SPEECH_LISTEN_TIMEOUT);
     };
 
@@ -899,20 +955,40 @@ function beginSpeech(session) {
         armSpeechWatchdog(session, 1500);
         speech.abort();
       } else {
-        // Some WebKit releases omit audiostart; onstart also signals
-        // that the recognizer has begun listening.
-        markReady();
+        session.serviceStartedAt ??= performance.now();
+        // Prefer actual audio capture; only use service start as an estimate
+        // for browsers that never dispatch audiostart or other capture events.
+        if (!session.ready && session.audioEndedAt === null && !session.stopping) {
+          if (!session.feedback && !session.speechEnded) showSpeechFeedback("Starting microphone… waiting for audio", "starting");
+          clearTimeout(session.audioStartFallback);
+          session.audioStartFallback = setTimeout(
+            () => markReady("service-start fallback"), SPEECH_AUDIO_START_FALLBACK_MS
+          );
+        }
       }
     };
-    speech.onaudiostart = markReady;
+    speech.onaudiostart = () => {
+      if (!current() || session.mode !== "record") return;
+      session.audioStartedAt ??= performance.now();
+      markReady("audiostart");
+    };
+    speech.onsoundstart = () => {
+      if (current() && session.mode === "record") markReady("soundstart");
+    };
     speech.onspeechstart = () => {
       if (current() && session.mode === "record") {
+        session.speechStartedAt ??= performance.now();
         session.speechDetected = true;
+        markReady("speechstart");
         if (!session.feedback && !session.stopping) showSpeechFeedback("Listening… speech detected", "listening");
       }
     };
     speech.onspeechend = () => {
-      if (current() && session.mode === "record" && !session.feedback) showSpeechFeedback("Processing speech…", "processing");
+      if (current() && session.mode === "record") {
+        session.speechEnded = true;
+        session.captureEvidenceAt ??= performance.now();
+        if (!session.feedback) showSpeechFeedback("Processing speech…", "processing");
+      }
     };
     speech.onnomatch = () => {
       if (current() && session.mode === "record") {
@@ -923,9 +999,10 @@ function beginSpeech(session) {
 
     speech.onresult = (event) => {
       if (!current() || session.mode !== "record" || !gameStarted || gameOver) return;
-      markReady();
       const result = event.results[event.results.length - 1];
       if (!result?.length || !result.isFinal || session.resultProcessed) return;
+      session.resultAt ??= performance.now();
+      session.captureEvidenceAt ??= session.resultAt;
       session.speechDetected = true;
       const commandTranscript = Array.from(event.results, item => item[0]?.transcript?.trim())
         .filter(Boolean).join(" ");
@@ -954,16 +1031,27 @@ function beginSpeech(session) {
     };
 
     speech.onaudioend = () => {
-      if (current() && session.mode === "record") {
+      if (current() && session.mode === "record" && session.audioEndedAt === null) {
+        session.audioEndedAt = performance.now();
+        session.captureEvidenceAt ??= session.audioEndedAt;
+        clearTimeout(session.audioStartFallback);
+        clearTimeout(session.listenTimer);
+        setRecordingStarting(false);
         setRecordingIndicator(false);
         setMusicDucked(false);
         if (!session.feedback && !session.undetermined) showSpeechFeedback("Processing speech…", "processing");
+        // Audio has already stopped. Give recognition the remaining window
+        // plus its existing processing grace, without calling stop() again.
+        const remaining = session.readyAt === null ? SPEECH_LISTEN_TIMEOUT :
+          Math.max(0, SPEECH_LISTEN_TIMEOUT - (session.audioEndedAt - session.readyAt));
+        armSpeechWatchdog(session, remaining + 1500);
       }
     };
     speech.onend = () => finishSpeech(session);
     speech.onerror = (event) => {
       if (!current()) return;
       console.log("Error occurred in recognition:", event.error);
+      session.browserError = event.error;
       if (event.error === "phrases-not-supported" && session.mode === "record") {
         contextualBiasingUnavailable = true;
         console.info("Contextual biasing rejected by this recognition service. Next recording will use normal recognition.");
@@ -971,24 +1059,21 @@ function beginSpeech(session) {
       if (event.error === "no-speech") session.noSpeech = true;
       else session.undetermined = true;
       session.failure = speechFailureMessage(event.error);
-      // Older Safari builds may require recognition.start() directly in
-      // the gesture. On a permission error, the next tap uses that path.
-      if (session.deferred && event.error === "not-allowed") deferAppleSpeechStart = false;
       finishSpeech(session, { abort: true });
     };
     // This is the only call that opens the speech recognizer's microphone.
+    session.startCalledAt = performance.now();
     speech.start();
   } catch (error) {
     console.log("Could not start speech recognition:", error);
     session.failure = "Could not start speech recognition" + (error?.name ? " (" + error.name + ")" : "") + ".";
-    if (session.deferred) deferAppleSpeechStart = false;
     finishSpeech(session, { abort: true });
   }
 }
 
 function startSpeech(mode) {
   if (!SpeechRecognition || activeSpeech || gameOver) return;
-  const session = { mode, recognition: null, transcript: "", commandTranscript: "", speechDetected: false, undetermined: false, noSpeech: false, ready: false, stopping: false, resultProcessed: false, feedback: null, failure: "" };
+  const session = { mode, recognition: null, transcript: "", commandTranscript: "", speechDetected: false, speechEnded: false, undetermined: false, noSpeech: false, ready: false, stopping: false, resultProcessed: false, feedback: null, failure: "", requestedAt: performance.now(), startCalledAt: null, serviceStartedAt: null, audioStartedAt: null, captureEvidenceAt: null, readyAt: null, readySource: null, speechStartedAt: null, resultAt: null, audioEndedAt: null, stopRequestedAt: null, finishedAt: null, browserError: null, audioStartFallback: null };
   activeSpeech = session;
   armSpeechWatchdog(session, SPEECH_START_TIMEOUT);
   if (mode === "record") {
@@ -997,14 +1082,8 @@ function startSpeech(mode) {
     setMusicDucked(true);
   }
 
-  if (isAppleTouch && mode === "record" && deferAppleSpeechStart) {
-    session.deferred = true;
-    // Let Safari paint the pressed-button cue before entering the native
-    // audio service. Permission was already requested on the Play gesture.
-    requestAnimationFrame(() => setTimeout(() => beginSpeech(session), 0));
-  } else {
-    beginSpeech(session);
-  }
+  // Start directly within the button/key gesture, on iOS as well as desktop.
+  beginSpeech(session);
 }
 
 function requestRecording() {
