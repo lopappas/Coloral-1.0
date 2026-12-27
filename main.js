@@ -605,6 +605,7 @@ mainMenuButton.addEventListener("click", () => {
   hideGameOver();
   openingPending = false;
   openingScreen.hidden = false;
+  speechTranscript.hidden = true;
   gameView.inert = true;
   playButton.disabled = false;
   clock.stop();
@@ -716,6 +717,7 @@ function startGame() {
   openingPending = false;
   openingScreen.hidden = true;
   gameView.inert = false;
+  if (!speechTranscript.hidden) showSpeechFeedback("Ready to record", "");
   playButton.blur();
   clock.start();
   startGameMusic();
@@ -770,16 +772,32 @@ function showSpeechOutcome(session, abort) {
   showSpeechFeedback(message, "error");
 }
 
+// Accept the first valid color immediately; later results can refine the
+// transcript, but never issue another color change for this recording.
 function applySpeechColor(session, color) {
-  if (session.resultProcessed || !session.transcript || !gameStarted || gameOver) return;
-  session.resultProcessed = true;
-  if (color && selectColor(color)) {
+  if (session.appliedColor || !color || !gameStarted || gameOver) return;
+  if (selectColor(color)) {
+    session.appliedColor = color;
+    session.colorAppliedAt = performance.now();
     console.log("Player color: " + color);
-    session.feedback = { message: 'Heard: "' + session.commandTranscript + '" · Color: ' + color, state: "success" };
-  } else {
-    console.log("Unknown word: " + session.transcript);
-    session.feedback = { message: 'Heard: "' + session.commandTranscript + '" · Not a supported color', state: "error" };
   }
+}
+
+function reportFinalSpeech(session, color, confidence, isFinal) {
+  const heard = (isFinal ? 'Heard: "' : 'Interim only: "') + session.commandTranscript + '"';
+  let message = heard;
+  if (session.appliedColor) {
+    message += " · Color: " + session.appliedColor;
+    if (color !== session.appliedColor) message += " · Transcript differs from applied color";
+  } else {
+    message += " · Not a supported color";
+  }
+  if (!color) console.log("Unknown word: " + session.transcript);
+  if (!isFinal) message += " · No final transcript";
+  if (Number.isFinite(confidence) && confidence > 0 && confidence <= 1) {
+    message += " · Transcript confidence: " + Math.round(confidence * 100) + "%";
+  }
+  session.feedback = { message, state: session.appliedColor ? "success" : "error" };
 }
 
 // Log one recognition outcome for each recording, independently of color selection.
@@ -808,6 +826,9 @@ function logSpeechTiming(session) {
       Math.max(0, Math.round(estimatedEnd - estimatedStart)) : null,
     speechDetectedMs: relative(session.speechStartedAt),
     resultMs: relative(session.resultAt),
+    colorAppliedMs: relative(session.colorAppliedAt),
+    finalResultMs: relative(session.finalResultAt),
+    appliedColor: session.appliedColor,
     audioEndMs: relative(session.audioEndedAt),
     stopRequestedMs: relative(session.stopRequestedAt),
     sessionEndMs: relative(session.finishedAt),
@@ -827,6 +848,12 @@ function finishSpeech(session, { abort = false } = {}) {
   setRecordingIndicator(false);
   if (session.mode === "record") {
     setMusicDucked(false);
+    // If the engine ended without a final transcript, retain the provisional
+    // word and any color already applied. Log an unknown word only once.
+    if (!session.feedback && session.commandTranscript) {
+      reportFinalSpeech(session, session.latestColor, null, false);
+      showSpeechFeedback(session.feedback.message, session.feedback.state);
+    }
     logVoiceCommand(session, abort);
     logSpeechTiming(session);
     showSpeechOutcome(session, abort);
@@ -883,15 +910,15 @@ function endSpeechCapture(session) {
 function beginSpeech(session) {
   if (activeSpeech !== session || gameOver) return;
   try {
-    // Configure the reusable recognition instance as in the MDN color demo.
+    // Reuse a single-utterance recognizer, as in the successful interim test.
     if (!sharedSpeechRecognition) {
       sharedSpeechRecognition = new SpeechRecognition();
       sharedSpeechRecognition.continuous = false;
       sharedSpeechRecognition.lang = "en-US";
-      sharedSpeechRecognition.interimResults = false;
       sharedSpeechRecognition.maxAlternatives = 1;
     }
     const speech = sharedSpeechRecognition;
+    speech.interimResults = session.mode === "record";
     session.recognition = speech;
 
     const current = () => activeSpeech === session;
@@ -984,34 +1011,37 @@ function beginSpeech(session) {
 
     speech.onresult = (event) => {
       if (!current() || session.mode !== "record" || !gameStarted || gameOver) return;
-      const result = event.results[0];
-      if (!result?.length || session.resultProcessed) return;
-      session.resultAt ??= performance.now();
-      session.captureEvidenceAt ??= session.resultAt;
-      session.speechDetected = true;
-      const transcript = result[0].transcript.trim();
-      const commandTranscript = transcript;
-      if (commandTranscript) session.commandTranscript = commandTranscript;
-      if (transcript) {
-        session.transcript = transcript;
+      if (session.finalResultAt !== null) return;
+      for (let i = event.resultIndex ?? 0; i < event.results.length; i++) {
+        const result = event.results[i];
+        if (!result?.length) continue;
+        const transcript = result[0].transcript.trim();
+        session.resultAt ??= performance.now();
+        session.captureEvidenceAt ??= session.resultAt;
+        session.speechDetected = true;
+        if (!transcript) {
+          session.undetermined = true;
+          continue;
+        }
+        session.commandTranscript = session.transcript = transcript;
         spoken_color = '🎙️ Your last words were: "' + transcript + '" ... 🪦';
+        const color = recognizedColor(result);
+        session.latestColor = color;
+        applySpeechColor(session, color);
+        if (result.isFinal === false) {
+          showSpeechFeedback('Interim: "' + transcript + '"' +
+            (session.appliedColor ? " · Color: " + session.appliedColor : "") +
+            " · Awaiting final transcript", "listening");
+          continue;
+        }
+        session.finalResultAt = performance.now();
+        showSpeechFeedback('Evaluating: "' + transcript + '"', "evaluating");
+        reportFinalSpeech(session, color, result[0].confidence, true);
+        speechFeedbackTimer = setTimeout(() => {
+          showSpeechFeedback(session.feedback.message, session.feedback.state);
+        }, 250);
+        break;
       }
-      if (!commandTranscript) {
-        session.undetermined = true;
-        return;
-      }
-      showSpeechFeedback('Evaluating: "' + commandTranscript + '"', "evaluating");
-      applySpeechColor(session, recognizedColor(result));
-      if (!session.feedback) {
-        session.feedback = { message: 'Heard: "' + commandTranscript + '" · No color recognized', state: "error" };
-      }
-      const confidence = result[0].confidence;
-      if (Number.isFinite(confidence) && confidence > 0 && confidence <= 1) {
-        session.feedback.message += " · Transcript confidence: " + Math.round(confidence * 100) + "%";
-      }
-      speechFeedbackTimer = setTimeout(() => {
-        showSpeechFeedback(session.feedback.message, session.feedback.state);
-      }, 250);
     };
 
     speech.onaudioend = () => {
@@ -1064,7 +1094,7 @@ function beginSpeech(session) {
 
 function startSpeech(mode) {
   if (!SpeechRecognition || activeSpeech || gameOver) return;
-  const session = { mode, recognition: null, transcript: "", commandTranscript: "", speechDetected: false, speechEnded: false, undetermined: false, noSpeech: false, ready: false, stopping: false, resultProcessed: false, feedback: null, failure: "", requestedAt: performance.now(), startCalledAt: null, serviceStartedAt: null, audioStartedAt: null, captureEvidenceAt: null, readyAt: null, readySource: null, speechStartedAt: null, resultAt: null, audioEndedAt: null, stopRequestedAt: null, finishedAt: null, browserError: null, audioStartFallback: null };
+  const session = { mode, recognition: null, transcript: "", commandTranscript: "", speechDetected: false, speechEnded: false, undetermined: false, noSpeech: false, ready: false, stopping: false, appliedColor: null, latestColor: null, colorAppliedAt: null, finalResultAt: null, feedback: null, failure: "", requestedAt: performance.now(), startCalledAt: null, serviceStartedAt: null, audioStartedAt: null, captureEvidenceAt: null, readyAt: null, readySource: null, speechStartedAt: null, resultAt: null, audioEndedAt: null, stopRequestedAt: null, finishedAt: null, browserError: null, audioStartFallback: null };
   activeSpeech = session;
   armSpeechWatchdog(session, SPEECH_START_TIMEOUT);
   if (mode === "record") {
@@ -1221,8 +1251,10 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "ArrowLeft" || event.key === "ArrowRight") event.preventDefault();
 });
 
-playButton.addEventListener("click", async () => {
+async function startFromMenu(showAudioInfo = false) {
   if (gameStarted || openingPending || activeSpeech) return;
+  speechTranscript.hidden = !showAudioInfo;
+  showSpeechFeedback("", "");
   if (!SpeechRecognition) {
     openingFailed("Speech recognition is not available in this browser. Open Coloral in a browser that supports speech recognition and try again.");
     return;
@@ -1251,6 +1283,64 @@ playButton.addEventListener("click", async () => {
     prepareGameAudio();
     startSpeech("permission");
   }
+}
+
+// A long press on Play reveals the otherwise hidden audio information.
+// If the browser requires a fresh user gesture, start on release instead.
+let playHoldTimer = null;
+let playHoldPointer = null;
+let playHoldReady = false;
+let suppressPlayClick = false;
+function clearPlayHold() {
+  clearTimeout(playHoldTimer);
+  playHoldTimer = null;
+  playHoldPointer = null;
+  playHoldReady = false;
+}
+playButton.addEventListener("pointerdown", event => {
+  if (gameStarted || openingPending || !event.isPrimary || event.button !== 0) return;
+  clearPlayHold();
+  suppressPlayClick = false;
+  playHoldPointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  playButton.setPointerCapture?.(event.pointerId);
+  playHoldTimer = setTimeout(() => {
+    playHoldReady = true;
+    const active = navigator.userActivation?.isActive;
+    if (active === false || (active === undefined && event.pointerType === "touch")) return;
+    suppressPlayClick = true;
+    clearPlayHold();
+    startFromMenu(true);
+  }, 2000);
+});
+playButton.addEventListener("pointermove", event => {
+  if (!playHoldPointer || playHoldPointer.id !== event.pointerId) return;
+  if (Math.hypot(event.clientX - playHoldPointer.x, event.clientY - playHoldPointer.y) > 20) {
+    suppressPlayClick = true;
+    clearPlayHold();
+  }
+});
+playButton.addEventListener("pointerup", event => {
+  if (!playHoldPointer || playHoldPointer.id !== event.pointerId) return;
+  const longPress = playHoldReady;
+  clearPlayHold();
+  if (longPress) {
+    suppressPlayClick = true;
+    startFromMenu(true);
+  }
+});
+playButton.addEventListener("pointercancel", () => {
+  suppressPlayClick = true;
+  clearPlayHold();
+});
+playButton.addEventListener("contextmenu", event => event.preventDefault());
+playButton.addEventListener("click", event => {
+  if (suppressPlayClick && event?.detail !== 0) {
+    suppressPlayClick = false;
+    return;
+  }
+  suppressPlayClick = false;
+  clearPlayHold();
+  return startFromMenu(false);
 });
 
 //Audio config
