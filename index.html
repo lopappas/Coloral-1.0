@@ -67,6 +67,36 @@
       overflow-wrap: anywhere;
       pointer-events: none;
     }
+    #speech_transcript:not(:empty)::before {
+      content: "";
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      margin-right: 7px;
+      border: 1px solid white;
+      border-radius: 50%;
+      background: #aaa;
+      box-shadow: 0 0 3px #222;
+      vertical-align: middle;
+    }
+    #speech_transcript[data-state="listening"]::before { background: #ff3838; }
+    #speech_transcript[data-state="starting"]::before,
+    #speech_transcript[data-state="processing"]::before { background: #ffd43b; }
+    #speech_transcript[data-state="evaluating"]::before { background: #65d8ff; }
+    #speech_transcript[data-state="success"]::before { background: #55e34f; }
+    #speech_transcript[data-state="error"]::before { background: #ff7043; }
+    #speech_transcript[data-state="starting"]::before,
+    #speech_transcript[data-state="listening"]::before,
+    #speech_transcript[data-state="processing"]::before,
+    #speech_transcript[data-state="evaluating"]::before {
+      animation: speech-status-pulse 0.8s ease-in-out infinite;
+    }
+    @keyframes speech-status-pulse {
+      50% { opacity: 0.4; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #speech_transcript::before { animation: none !important; }
+    }
     @media (any-pointer: coarse), (max-width: 760px) {
       #speech_transcript {
         top: max(70px, calc(env(safe-area-inset-top) + 60px));
@@ -275,12 +305,12 @@
       }
     }
   </style>
-  <script type="module" crossorigin src="/Coloral-1.0/assets/index-BmUgPpKI.js"></script>
+  <script type="module" crossorigin src="/Coloral-1.0/assets/index-BucKwp1n.js"></script>
 </head>
 <body id="autoplayer">
   <div id="opening_screen">
     <!-- Increment by 0.10 for significant updates or 0.01 for smaller updates. -->
-    <span id="version_label">Version 1.50</span>
+    <span id="version_label">Version 1.51</span>
     <div id="menu_actions">
       <button id="play_button" type="button">Play</button>
       <button id="help_button" type="button" aria-label="How to play" aria-expanded="false" aria-controls="help_panel">?</button>
