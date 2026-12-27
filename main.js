@@ -15,6 +15,14 @@ const scene = new THREE.Scene();
 const gameView = document.getElementById("game_view");
 const openingScreen = document.getElementById("opening_screen");
 const playButton = document.getElementById("play_button");
+const menuActions = document.getElementById("menu_actions");
+const helpButton = document.getElementById("help_button");
+const helpPanel = document.getElementById("help_panel");
+const helpBack = document.getElementById("help_back");
+const replayButton = document.getElementById("replay");
+const mainMenuButton = document.getElementById("main_menu_button");
+const finalScore = document.getElementById("final_score");
+const deathNote = document.getElementById("death_note");
 const versionLabel = document.getElementById("version_label");
 const recordButton = document.getElementById("record_button");
 const cameraTool = document.getElementById("camera_tool");
@@ -58,6 +66,21 @@ openingScreen.style.backgroundColor = openingColor;
 playButton.style.backgroundColor = lightOpeningColors.includes(openingColor) ? "black" : "white";
 playButton.style.color = lightOpeningColors.includes(openingColor) ? "white" : "black";
 versionLabel.style.color = playButton.style.backgroundColor;
+helpButton.style.backgroundColor = playButton.style.backgroundColor;
+helpButton.style.color = playButton.style.color;
+
+function setHelpVisible(visible) {
+  helpPanel.hidden = !visible;
+  menuActions.inert = visible;
+  helpButton.setAttribute("aria-expanded", String(visible));
+  if (visible) helpBack.focus();
+  else helpButton.focus();
+}
+helpButton.addEventListener("click", () => setHelpVisible(true));
+helpBack.addEventListener("click", () => setHelpVisible(false));
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !helpPanel.hidden) setHelpVisible(false);
+});
 
 //Create all wall materials
 let wall_material_list = [];
@@ -183,19 +206,23 @@ controls.update();
 // Portrait baseline calibrated from the iPhone 15 Pro Max play-area
 // screenshot (709 x 1216) and its previous projection in the camera tool.
 const PORTRAIT_REFERENCE_ASPECT = 709 / 1216;
-const PORTRAIT_REFERENCE_ZOOM = 0.35579124073605906;
-const PORTRAIT_REFERENCE_PLAYER_Y = 0.8022299309169385;
+const PORTRAIT_REFERENCE_FOV = 76;
+// The tuned iPhone view retained the existing vertical projection offset.
+const PORTRAIT_REFERENCE_PLAYER_Y = 0.8061111333259299;
 
 function framePortraitCamera(width, height) {
-  const pitch = THREE.MathUtils.degToRad(-9.4);
-  camera.position.set(0, 7.5, 23);
+  const pitch = THREE.MathUtils.degToRad(-15.4);
+  camera.position.set(0, 9, 24.5);
   camera.rotation.set(pitch, 0, 0);
-  controls.target.set(0, 0, 23 - 7.5 / Math.tan(-pitch));
+  controls.target.set(0, 0, 24.5 - 9 / Math.tan(-pitch));
 
   // Preserve the iPhone's horizontal framing on other portrait screens,
   // fitting the outer lanes without changing the calibrated camera pose.
-  camera.fov = 40;
-  camera.zoom = PORTRAIT_REFERENCE_ZOOM * camera.aspect / PORTRAIT_REFERENCE_ASPECT;
+  const referenceHalfFov = THREE.MathUtils.degToRad(PORTRAIT_REFERENCE_FOV / 2);
+  camera.fov = THREE.MathUtils.radToDeg(
+    2 * Math.atan(Math.tan(referenceHalfFov) * PORTRAIT_REFERENCE_ASPECT / camera.aspect)
+  );
+  camera.zoom = 1;
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld(true);
 
@@ -455,30 +482,7 @@ function animate() {
 
       //safe_position = wallCollision(wallArray[0]);
       if (sm_player.position.x != wallCollision(wallArray[0]) || sm_player.material.name != wallArray[0].material.name){
-        game_over.style.backgroundColor = wallArray[0].material.name;
-        if (playing_audio == true) 
-        {
-          playGameEffect(death_sfx);
-        } 
-        game_over.hidden = false;
-        $("#game_over").fadeIn("slow");
-        //game_over.style.display = "block";
-        game_over.innerHTML = "GAME OVER!";
-        //game_over.style.color = sm_player.material.name;
-        gameOver = true;
-        stopRecording();
-        game_over.innerHTML += `<p id="final_score"></p>`;
-        document.getElementById("final_score").textContent = "Final score: " + score;
-        if (spoken_color != "-999") {
-          game_over.innerHTML += `<p id="death_note"></p>`;
-          document.getElementById("death_note").textContent = spoken_color;
-        }
-        game_over.innerHTML += `<button id="replay" type="button" style="display:none">Play Again?</button>`;
-        //replay.style.borderColor = sm_player.material.name;
-        $("#replay").fadeIn("3000");
-        document.getElementById("replay").onclick = function() {
-          window.location.reload();
-        };
+        showGameOverScreen(wallArray[0].material.name);
 
         // const loader = new THREE.TextureLoader();
         // const texture = loader.load( 'public/textures/mosaic.png' );
@@ -531,12 +535,71 @@ renderer.setAnimationLoop( animate );
 
 
 
-function gameOverFunction() {
-  // Pause the animation loop)
-  clearInterval(gameLoopInterval); // Assuming you use setInterval
-  // Display the game over screen
-  showGameOverScreen();
+function showGameOverScreen(wallColor) {
+  gameOver = true;
+  gameView.inert = true;
+  stopRecording();
+  clearRecordHold();
+  if (playing_audio) playGameEffect(death_sfx);
+
+  game_over.style.backgroundColor = wallColor;
+  finalScore.textContent = "Final score: " + score;
+  deathNote.hidden = spoken_color === "-999";
+  deathNote.textContent = deathNote.hidden ? "" : spoken_color;
+  game_over.hidden = false;
+  $("#game_over").stop(true, true).fadeIn("slow");
 }
+
+function resetRun() {
+  stopRecording();
+  clearRecordHold();
+  activeTap = null;
+  suppressRecordClick = false;
+  for (const wall of wallArray) scene.remove(wall);
+  wallArray.length = 0;
+  time = 0;
+  delta = 0;
+  wall_checkpoint = 6;
+  wall_timer = 6;
+  wall_speed = 0.03;
+  total_walls = 0;
+  current_safe_position = undefined;
+  position_decision = true;
+  score = 0;
+  current_score.textContent = "0";
+  spoken_color = "-999";
+  sm_player.position.set(0, 0.5, 10);
+  sm_player.material = color_materials.get("red");
+  recordButton.style.setProperty("--ring-color", "red");
+  gameOver = false;
+}
+
+function hideGameOver() {
+  $("#game_over").stop(true, true).hide();
+  game_over.hidden = true;
+}
+
+replayButton.addEventListener("click", () => {
+  if (!gameOver) return;
+  resetRun();
+  hideGameOver();
+  // Restart in the current page; permission and audio are already set up.
+  startGame();
+});
+
+mainMenuButton.addEventListener("click", () => {
+  if (!gameOver) return;
+  gameStarted = false;
+  resetRun();
+  hideGameOver();
+  openingPending = false;
+  openingScreen.hidden = false;
+  gameView.inert = true;
+  playButton.disabled = false;
+  clock.stop();
+  if (sound?.isPlaying) sound.pause();
+  playButton.focus();
+});
 
 
 
