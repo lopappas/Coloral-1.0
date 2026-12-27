@@ -15,10 +15,6 @@ const scene = new THREE.Scene();
 const gameView = document.getElementById("game_view");
 const openingScreen = document.getElementById("opening_screen");
 const playButton = document.getElementById("play_button");
-const menuActions = document.getElementById("menu_actions");
-const helpButton = document.getElementById("help_button");
-const helpPanel = document.getElementById("help_panel");
-const helpBack = document.getElementById("help_back");
 const replayButton = document.getElementById("replay");
 const mainMenuButton = document.getElementById("main_menu_button");
 const finalScore = document.getElementById("final_score");
@@ -95,22 +91,6 @@ openingScreen.style.backgroundColor = openingColor;
 playButton.style.backgroundColor = lightOpeningColors.includes(openingColor) ? "black" : "white";
 playButton.style.color = lightOpeningColors.includes(openingColor) ? "white" : "black";
 versionLabel.style.color = playButton.style.backgroundColor;
-helpButton.style.backgroundColor = playButton.style.backgroundColor;
-helpButton.style.color = playButton.style.color;
-
-function setHelpVisible(visible) {
-  helpPanel.hidden = !visible;
-  menuActions.inert = visible;
-  helpButton.setAttribute("aria-expanded", String(visible));
-  if (visible) helpBack.focus();
-  else helpButton.focus();
-}
-helpButton.addEventListener("click", () => setHelpVisible(true));
-helpBack.addEventListener("click", () => setHelpVisible(false));
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && !helpPanel.hidden) setHelpVisible(false);
-});
-
 //Create all wall materials
 let wall_material_list = [];
 for (let i = 0; i< colors.length; i++) {
