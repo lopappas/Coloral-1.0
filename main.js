@@ -17,6 +17,11 @@ const openingScreen = document.getElementById("opening_screen");
 const playButton = document.getElementById("play_button");
 const versionLabel = document.getElementById("version_label");
 const recordButton = document.getElementById("record_button");
+const cameraTool = document.getElementById("camera_tool");
+const cameraReadout = document.getElementById("camera_readout");
+const cameraAdjustments = document.getElementById("camera_adjustments");
+let cameraToolActive = false;
+let cameraCustomized = false;
 const game_over = document.getElementById("game_over");
 const current_score = document.getElementById("current_score");
 const console_text = document.getElementById("console_text");
@@ -208,6 +213,18 @@ function resizeGame() {
   const width = Math.max(1, gameView.clientWidth);
   const height = Math.max(1, gameView.clientHeight);
   camera.aspect = width / height;
+  if (cameraCustomized) {
+    // Preserve the edited pose and the proportional projection offset on resize.
+    controls.enabled = false;
+    const view = camera.view;
+    if (view?.enabled) {
+      camera.setViewOffset(width, height, view.offsetX * width / view.fullWidth,
+        view.offsetY * height / view.fullHeight, width, height);
+    }
+    camera.updateProjectionMatrix();
+    renderer.setSize(width, height);
+    return;
+  }
   controls.enabled = !touchLayout.matches;
   camera.clearViewOffset();
 
@@ -431,7 +448,7 @@ function animate() {
       wallArray[i].position.z += wall_speed * delta * 60;
     }
 
-    if (wallArray[0].position.z > 10 && wallArray[0].position.z < 11.5) {
+    if (!cameraToolActive && wallArray[0].position.z > 10 && wallArray[0].position.z < 11.5) {
       console.log("wall color" + wallArray[0].material.name);
       console.log("player color" + sm_player.material.name);
 
@@ -440,7 +457,7 @@ function animate() {
         game_over.style.backgroundColor = wallArray[0].material.name;
         if (playing_audio == true) 
         {
-          death_sfx.play();
+          playGameEffect(death_sfx);
         } 
         game_over.hidden = false;
         $("#game_over").fadeIn("slow");
@@ -479,10 +496,9 @@ function animate() {
       console.log(wallArray.length);
       scene.remove(wallArray[0]);
       wallArray.shift();  
-      score++;
-      if (playing_audio == true) 
-      {
-        score_sfx.play();
+      if (!cameraToolActive) {
+        score++;
+        if (playing_audio) playGameEffect(score_sfx);
       } 
       current_score.innerHTML = score;
 
@@ -529,7 +545,7 @@ function gameOverFunction() {
 
 // Shared inputs: keyboard, voice, and tap controls all update the same player.
 function movePlayer(direction) {
-  if (!gameStarted || gameOver) return;
+  if (!gameStarted || gameOver || cameraToolActive) return;
   sm_player.position.x = Math.max(-6, Math.min(6, sm_player.position.x + direction));
 }
 
@@ -543,8 +559,8 @@ function selectColor(color) {
 // The entire canvas is the tap surface. A swipe or UI button press is not a tap.
 let activeTap = null;
 gameView.addEventListener("pointerdown", (event) => {
-  if (!gameStarted || gameOver || !event.isPrimary || event.button !== 0 ||
-      event.target.closest("button") ||
+  if (!gameStarted || gameOver || cameraToolActive || !event.isPrimary || event.button !== 0 ||
+      event.target.closest("button, #camera_tool") ||
       (event.pointerType === "mouse" && !touchLayout.matches)) return;
   activeTap = { id: event.pointerId, x: event.clientX, y: event.clientY };
 });
@@ -572,7 +588,7 @@ const isAppleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const SPEECH_PAUSE_MS = 300;
 const SPEECH_START_TIMEOUT = 4500;
-const SPEECH_LISTEN_TIMEOUT = 5000;
+const SPEECH_LISTEN_TIMEOUT = 2500;
 let activeSpeech = null;
 let openingPending = false;
 let resultTimer = null;
@@ -602,6 +618,7 @@ function startGame() {
   gameView.inert = false;
   playButton.blur();
   clock.start();
+  startGameMusic();
 }
 
 function recognizedColor(result) {
@@ -632,9 +649,10 @@ function finishSpeech(session, { abort = false, acceptResult = true } = {}) {
   if (activeSpeech !== session) return;
   activeSpeech = null;
   clearTimeout(session.watchdog);
-  clearTimeout(session.silenceTimer);
+  clearTimeout(session.listenTimer);
   setRecordingStarting(false);
   setRecordingIndicator(false);
+  if (session.mode === "record") setMusicDucked(false);
   if (session.mode === "record" && acceptResult) applySpeechColor(session);
   if (abort && session.recognition) {
     try { session.recognition.abort(); } catch (error) {
@@ -653,19 +671,25 @@ function armSpeechWatchdog(session, duration) {
   }, duration);
 }
 
-function stopAfterPause(session) {
-  clearTimeout(session.silenceTimer);
-  session.silenceTimer = setTimeout(() => {
-    if (activeSpeech !== session || session.stopping) return;
-    session.stopping = true;
-    try {
-      session.recognition.stop();
-      // Some Safari versions omit the end/result event. Do not stay stuck.
-      armSpeechWatchdog(session, 1500);
-    } catch (error) {
-      finishSpeech(session, { abort: true });
-    }
-  }, SPEECH_PAUSE_MS);
+// Stop gracefully so final recognition results, including an early manual
+// stop, can still be processed. The watchdog handles missing browser events.
+function endSpeechCapture(session) {
+  if (activeSpeech !== session || session.stopping) return;
+  session.stopping = true;
+  clearTimeout(session.listenTimer);
+  clearTimeout(session.watchdog);
+  setRecordingStarting(false);
+  setRecordingIndicator(false);
+  if (!session.recognition || !session.ready) {
+    finishSpeech(session, { abort: true });
+    return;
+  }
+  try {
+    armSpeechWatchdog(session, 1500);
+    session.recognition.stop();
+  } catch (error) {
+    finishSpeech(session, { abort: true });
+  }
 }
 
 function beginSpeech(session) {
@@ -682,7 +706,9 @@ function beginSpeech(session) {
         console.info("Speech grammar unavailable:", error);
       }
     }
-    speech.continuous = false;
+    // Ask for a continuous result stream only during the bounded window;
+    // no background microphone or automatic restart between taps.
+    speech.continuous = session.mode === "record";
     speech.lang = "en-US";
     speech.interimResults = session.mode === "record";
     speech.maxAlternatives = session.mode === "record" ? 3 : 1;
@@ -693,7 +719,8 @@ function beginSpeech(session) {
       session.ready = true;
       setRecordingStarting(false);
       setRecordingIndicator(true);
-      armSpeechWatchdog(session, SPEECH_LISTEN_TIMEOUT);
+      clearTimeout(session.watchdog);
+      session.listenTimer = setTimeout(() => endSpeechCapture(session), SPEECH_LISTEN_TIMEOUT);
     };
 
     speech.onstart = () => {
@@ -719,26 +746,15 @@ function beginSpeech(session) {
       if (!result) return;
       const color = recognizedColor(result);
       if (color) session.bestColor = color;
-      if (result.isFinal) {
-        clearTimeout(session.silenceTimer);
-        applySpeechColor(session);
-        armSpeechWatchdog(session, 1500);
-      } else if (session.bestColor) {
-        // If a valid interim word arrives, allow a little silence, then
-        // request the final result instead of waiting indefinitely.
-        stopAfterPause(session);
-      }
+      // Keep listening until the 2.5-second window ends (or the user
+      // stops early); apply the latest recognized color after capture.
     };
 
-    speech.onspeechstart = () => {
-      if (!current()) return;
-      clearTimeout(session.silenceTimer);
-    };
-    speech.onspeechend = () => {
-      if (current() && session.mode === "record") stopAfterPause(session);
-    };
     speech.onaudioend = () => {
-      if (current()) setRecordingIndicator(false);
+      if (current() && session.mode === "record") {
+        setRecordingIndicator(false);
+        setMusicDucked(false);
+      }
     };
     speech.onend = () => finishSpeech(session);
     speech.onerror = (event) => {
@@ -763,7 +779,10 @@ function startSpeech(mode) {
   const session = { mode, recognition: null, bestColor: null, ready: false, stopping: false, resultQueued: false };
   activeSpeech = session;
   armSpeechWatchdog(session, SPEECH_START_TIMEOUT);
-  if (mode === "record") setRecordingStarting(true);
+  if (mode === "record") {
+    setRecordingStarting(true);
+    setMusicDucked(true);
+  }
 
   if (isAppleTouch && mode === "record" && deferAppleSpeechStart) {
     session.deferred = true;
@@ -776,7 +795,12 @@ function startSpeech(mode) {
 }
 
 function requestRecording() {
-  if (!gameStarted || gameOver || activeSpeech || resultTimer !== null) return;
+  if (!gameStarted || gameOver || cameraToolActive) return;
+  if (activeSpeech?.mode === "record") {
+    endSpeechCapture(activeSpeech);
+    return;
+  }
+  if (activeSpeech || resultTimer !== null) return;
   startSpeech("record");
 }
 
@@ -786,9 +810,109 @@ function stopRecording() {
   if (activeSpeech) finishSpeech(activeSpeech, { abort: true, acceptResult: false });
   setRecordingStarting(false);
   setRecordingIndicator(false);
+  setMusicDucked(false);
 }
 
-recordButton.addEventListener("click", requestRecording);
+// Hidden camera editor. Walls restart, continue moving, and cannot end
+// the game or earn points during editing. Existing score is preserved.
+function updateCameraReadout() {
+  const pos = camera.position;
+  const rot = camera.rotation;
+  const angle = axis => THREE.MathUtils.radToDeg(rot[axis]).toFixed(1);
+  cameraReadout.textContent =
+    `Position  X ${pos.x.toFixed(2)}  Y ${pos.y.toFixed(2)}  Z ${pos.z.toFixed(2)}\n` +
+    `Angle °   X ${angle("x")}  Y ${angle("y")}  Z ${angle("z")}`;
+}
+
+function resetCameraWalls() {
+  for (const wall of wallArray) scene.remove(wall);
+  wallArray.length = 0;
+  time = 0;
+  wall_checkpoint = 6;
+  wall_timer = 6;
+  wall_speed = 0.03;
+  total_walls = 0;
+  position_decision = true;
+  current_safe_position = undefined;
+  if (all_walls.length) spawnWall();
+  clock.start();
+}
+
+function openCameraTool() {
+  if (!gameStarted || gameOver || cameraToolActive) return;
+  stopRecording();
+  cameraToolActive = true;
+  cameraCustomized = true;
+  controls.enabled = false;
+  activeTap = null;
+  resetCameraWalls();
+  cameraTool.hidden = false;
+  cameraTool.classList.add("editing");
+  cameraAdjustments.hidden = false;
+  updateCameraReadout();
+}
+
+cameraAdjustments.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button || !cameraToolActive) return;
+  if (button.id === "camera_done") {
+    cameraToolActive = false;
+    cameraAdjustments.hidden = true;
+    cameraTool.classList.remove("editing");
+    updateCameraReadout();
+    recordButton.focus({ preventScroll: true });
+    return;
+  }
+  const { cameraKind, cameraAxis, cameraDelta } = button.dataset;
+  if (!["x", "y", "z"].includes(cameraAxis)) return;
+  const change = Number(cameraDelta);
+  if (cameraKind === "position") camera.position[cameraAxis] += change;
+  else if (cameraKind === "rotation") camera.rotation[cameraAxis] += THREE.MathUtils.degToRad(change);
+  camera.updateMatrixWorld(true);
+  updateCameraReadout();
+});
+
+let recordHoldTimer = null;
+let recordHoldPointer = null;
+let suppressRecordClick = false;
+function clearRecordHold() {
+  clearTimeout(recordHoldTimer);
+  recordHoldTimer = null;
+  recordHoldPointer = null;
+}
+
+recordButton.addEventListener("pointerdown", event => {
+  if (!gameStarted || gameOver || !event.isPrimary || event.button !== 0) return;
+  clearRecordHold();
+  suppressRecordClick = false;
+  recordHoldPointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  recordButton.setPointerCapture?.(event.pointerId);
+  recordHoldTimer = setTimeout(() => {
+    suppressRecordClick = true;
+    clearRecordHold();
+    openCameraTool();
+  }, 1500);
+});
+recordButton.addEventListener("pointermove", event => {
+  if (!recordHoldPointer || recordHoldPointer.id !== event.pointerId) return;
+  if (Math.hypot(event.clientX - recordHoldPointer.x, event.clientY - recordHoldPointer.y) > 20) {
+    suppressRecordClick = true;
+    clearRecordHold();
+  }
+});
+recordButton.addEventListener("pointerup", clearRecordHold);
+recordButton.addEventListener("pointercancel", () => {
+  suppressRecordClick = true;
+  clearRecordHold();
+});
+recordButton.addEventListener("contextmenu", event => event.preventDefault());
+recordButton.addEventListener("click", () => {
+  if (suppressRecordClick) {
+    suppressRecordClick = false;
+    return;
+  }
+  requestRecording();
+});
 
 document.addEventListener("keydown", (event) => {
   if (event.code === "Space" && gameStarted && !gameOver) {
@@ -817,6 +941,7 @@ playButton.addEventListener("click", async () => {
     } catch (error) {
       console.info("Audio session configuration unavailable:", error);
     }
+    prepareGameAudio();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach(track => track.stop());
@@ -826,95 +951,97 @@ playButton.addEventListener("click", async () => {
       openingFailed("Microphone access is required. Allow microphone access in your browser and tap Play to retry.");
     }
   } else {
+    prepareGameAudio();
     startSpeech("permission");
   }
 });
 
 //Audio config
-// Do not instantiate output audio resources on a muted page. On iOS this
-// avoids competing audio-session setup before the microphone is first used.
+// All existing playback uses the same Web Audio context to avoid the
+// separate HTMLAudioElement audio-session conflict on iOS.
 let audio_listener;
 let sound;
 let score_sfx;
 let death_sfx;
+let playing_audio = true;
+let musicDucked = false;
 const audioLoader = new THREE.AudioLoader();
+const MUSIC_VOLUME = 0.5;
 
-function initializeGameAudio() {
-  if (audio_listener) return;
-  audio_listener = new THREE.AudioListener();
-  camera.add(audio_listener);
-  sound = new THREE.Audio(audio_listener);
-  score_sfx = new Audio('audio/23. OK_Button_Variation.wav');
-  death_sfx = new Audio('audio/Reject Sound.wav');
+function updateMusicVolume(duration = 0.18) {
+  if (!sound || !audio_listener) return;
+  const gain = sound.gain.gain;
+  const now = audio_listener.context.currentTime;
+  const target = playing_audio && !musicDucked ? MUSIC_VOLUME : 0;
+  try {
+    if (typeof gain.cancelAndHoldAtTime === "function") gain.cancelAndHoldAtTime(now);
+    else {
+      const current = gain.value;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(current, now);
+    }
+    gain.linearRampToValueAtTime(target, now + duration);
+  } catch (error) {
+    sound.setVolume(target);
+  }
 }
 
+function setMusicDucked(active) {
+  musicDucked = active;
+  updateMusicVolume(active ? 0.15 : 0.25);
+}
 
-
-music_icon.addEventListener("mouseover", function() {
-  music_icon.style.cursor = "pointer";
-});
-
-music_icon.addEventListener("mouseout", function() {
-  music_icon.style.cursor = "default";
-});
-
-
-
-
-
-//Audio handler
-let playing_audio = false;
-let first_audio_click = false;
-music_icon.addEventListener('click', function() {
-  initializeGameAudio();
-
-  if (playing_audio == false) 
-  {
-    music_icon.innerHTML = "🔊";
-    autoplayer.muted = false;
-    playing_audio = true;
-    music_icon.setAttribute("aria-pressed", "true");
-    audio_listener.context.resume().catch(console.warn);
-  } 
-  else if (playing_audio == true) 
-  {
-    music_icon.innerHTML = "🔇";
-    autoplayer.muted = true;
-    playing_audio = false;
-    music_icon.setAttribute("aria-pressed", "false");
+function startGameMusic() {
+  if (!gameStarted || !sound || !sound.buffer || sound.isPlaying) return;
+  try {
+    sound.setVolume(playing_audio && !musicDucked ? MUSIC_VOLUME : 0);
+    sound.play();
+  } catch (error) {
+    console.warn("Could not start music:", error);
   }
+}
 
-
-  
-  if (first_audio_click == false) {
-    first_audio_click = true;
-
-    if (first_audio_click == true) {
-      audioLoader.load( 'audio/You Know Me - Jeremy Black.mp3', function( buffer ) {
-      sound.setBuffer( buffer );
-      sound.setLoop( true );
-      sound.setVolume(playing_audio ? 0.5 : 0);
-      sound.play();
-    });
+function prepareGameAudio() {
+  // Called from Play or the audio toggle, which are browser user gestures.
+  // Music is enabled by default but cannot autoplay before a gesture.
+  try {
+    if (!audio_listener) {
+      audio_listener = new THREE.AudioListener();
+      camera.add(audio_listener);
+      sound = new THREE.Audio(audio_listener);
+      sound.setLoop(true);
+      score_sfx = new THREE.Audio(audio_listener);
+      death_sfx = new THREE.Audio(audio_listener);
+      audioLoader.load('audio/You Know Me - Jeremy Black.mp3', buffer => {
+        sound.setBuffer(buffer);
+        startGameMusic();
+      });
+      audioLoader.load('audio/23. OK_Button_Variation.wav', buffer => score_sfx.setBuffer(buffer));
+      audioLoader.load('audio/Reject Sound.wav', buffer => death_sfx.setBuffer(buffer));
     }
-  } 
-
-
-  if (playing_audio == true) 
-  {
-    sound.setVolume(.5);
-  } 
-  else if (playing_audio == false) 
-  {
-    console.log("SET VOLUME: 0");
-    sound.setVolume(0); 
+    audio_listener.context.resume().then(startGameMusic).catch(console.warn);
+  } catch (error) {
+    console.warn("Game audio unavailable:", error);
   }
+}
 
+function playGameEffect(effect) {
+  if (!playing_audio || !effect?.buffer) return;
+  try {
+    if (effect.isPlaying) effect.stop();
+    effect.play();
+  } catch (error) {
+    console.warn("Could not play sound effect:", error);
+  }
+}
 
+music_icon.addEventListener("click", () => {
+  playing_audio = !playing_audio;
+  music_icon.textContent = playing_audio ? "🔊" : "🔇";
+  music_icon.setAttribute("aria-pressed", String(playing_audio));
+  if (playing_audio) prepareGameAudio();
+  updateMusicVolume();
 });
-
-
-
 
 //
 ////GUI code

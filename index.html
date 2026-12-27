@@ -83,6 +83,9 @@
       background: red;
       cursor: pointer;
       touch-action: manipulation;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
       --ring-color: red;
     }
     #record_button.starting { opacity: 0.65; }
@@ -93,17 +96,56 @@
       border: 3px solid var(--ring-color);
       border-radius: 50%;
       pointer-events: none;
-      animation: recording-pulse 1.2s ease-in-out infinite;
+      animation: recording-countdown 2.5s linear forwards, recording-pulse 0.8s ease-in-out infinite;
     }
-    #record_button.listening::before { inset: -9px; }
-    #record_button.listening::after { inset: -19px; animation-delay: -0.6s; }
+    #record_button.listening::before { inset: -9px; --end-scale: 0.78; }
+    #record_button.listening::after { inset: -19px; --end-scale: 0.61; }
+    @keyframes recording-countdown {
+      from { transform: scale(1); }
+      to { transform: scale(var(--end-scale)); }
+    }
     @keyframes recording-pulse {
-      0%, 100% { transform: scale(0.94); opacity: 0.75; }
-      50% { transform: scale(1.12); opacity: 1; }
+      0%, 100% { opacity: 0.65; }
+      50% { opacity: 1; }
     }
     @media (prefers-reduced-motion: reduce) {
       #record_button.listening::before,
-      #record_button.listening::after { animation: none; }
+      #record_button.listening::after { animation: recording-countdown 2.5s linear forwards; }
+    }
+    #camera_tool {
+      position: absolute;
+      right: max(8px, env(safe-area-inset-right));
+      top: max(8px, env(safe-area-inset-top));
+      z-index: 4;
+      width: min(340px, calc(100% - 16px));
+      max-height: calc(100% - 100px);
+      overflow: auto;
+      padding: 8px;
+      border: 1px solid #fff;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.82);
+      color: #fff;
+      font-size: 13px;
+      touch-action: manipulation;
+    }
+    #camera_tool[hidden], #camera_adjustments[hidden] { display: none; }
+    #camera_tool:not(.editing) { width: auto; max-width: calc(100% - 16px); pointer-events: none; }
+    #camera_readout { margin: 0; font: 12px monospace; white-space: pre-wrap; }
+    .camera-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+    .camera-axis { display: grid; grid-template-columns: 1fr 44px 44px; align-items: center; gap: 3px; margin-top: 4px; }
+    #camera_tool button {
+      min-height: 44px;
+      border: 1px solid #aaa;
+      border-radius: 4px;
+      background: #222;
+      color: white;
+      font: bold 16px Arial, sans-serif;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    #camera_done { width: 100%; margin-top: 8px; }
+    @media (any-pointer: coarse), (max-width: 760px) {
+      #camera_tool { top: max(70px, calc(env(safe-area-inset-top) + 60px)); }
     }
     #play_button {
       min-width: 148px;
@@ -162,15 +204,35 @@
 <body id="autoplayer">
   <div id="opening_screen">
     <!-- Increment by 0.10 for significant updates or 0.01 for smaller updates. -->
-    <span id="version_label">Version 1.22</span>
+    <span id="version_label">Version 1.32</span>
     <button id="play_button" type="button">Play</button>
   </div>
   <main id="game_view" inert>
     <div class="info_board" id="score_board">
       Score: <span id="current_score">0</span>
-      <button id="music_icon" type="button" aria-label="Toggle music and sound" aria-pressed="false">🔇</button>
+      <button id="music_icon" type="button" aria-label="Toggle music and sound" aria-pressed="true">🔊</button>
     </div>
     <span class="console_board" id="console_text">Console: </span>
+    <section id="camera_tool" hidden aria-label="Camera tool">
+      <pre id="camera_readout"></pre>
+      <div id="camera_adjustments" hidden>
+        <div class="camera-columns">
+          <div>
+            <strong>Position</strong>
+            <div class="camera-axis"><span>X</span><button type="button" data-camera-kind="position" data-camera-axis="x" data-camera-delta="-0.5" aria-label="Decrease position x">−</button><button type="button" data-camera-kind="position" data-camera-axis="x" data-camera-delta="0.5" aria-label="Increase position x">+</button></div>
+            <div class="camera-axis"><span>Y</span><button type="button" data-camera-kind="position" data-camera-axis="y" data-camera-delta="-0.5" aria-label="Decrease position y">−</button><button type="button" data-camera-kind="position" data-camera-axis="y" data-camera-delta="0.5" aria-label="Increase position y">+</button></div>
+            <div class="camera-axis"><span>Z</span><button type="button" data-camera-kind="position" data-camera-axis="z" data-camera-delta="-0.5" aria-label="Decrease position z">−</button><button type="button" data-camera-kind="position" data-camera-axis="z" data-camera-delta="0.5" aria-label="Increase position z">+</button></div>
+          </div>
+          <div>
+            <strong>Angle (°)</strong>
+            <div class="camera-axis"><span>X</span><button type="button" data-camera-kind="rotation" data-camera-axis="x" data-camera-delta="-2" aria-label="Decrease rotation x">−</button><button type="button" data-camera-kind="rotation" data-camera-axis="x" data-camera-delta="2" aria-label="Increase rotation x">+</button></div>
+            <div class="camera-axis"><span>Y</span><button type="button" data-camera-kind="rotation" data-camera-axis="y" data-camera-delta="-2" aria-label="Decrease rotation y">−</button><button type="button" data-camera-kind="rotation" data-camera-axis="y" data-camera-delta="2" aria-label="Increase rotation y">+</button></div>
+            <div class="camera-axis"><span>Z</span><button type="button" data-camera-kind="rotation" data-camera-axis="z" data-camera-delta="-2" aria-label="Decrease rotation z">−</button><button type="button" data-camera-kind="rotation" data-camera-axis="z" data-camera-delta="2" aria-label="Increase rotation z">+</button></div>
+          </div>
+        </div>
+        <button id="camera_done" type="button">Done</button>
+      </div>
+    </section>
     <button id="record_button" type="button" aria-label="Record color" aria-pressed="false"></button>
   </main>
   <div id="game_over" hidden></div>
