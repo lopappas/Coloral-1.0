@@ -53,40 +53,28 @@
       min-height: 44px;
     }
     .console_board { display: none; }
-    #tap_controls {
-      display: none;
-      flex-shrink: 0;
-      padding: 8px max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-      background: #15151f;
-      border-top: 3px solid hotpink;
-      color: white;
-      user-select: none;
-      -webkit-user-select: none;
-    }
-    .tap-controls-visible #tap_controls { display: block; }
-    .movement, .palette {
+    #opening_screen {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
       display: grid;
-      gap: 6px;
-      max-width: 600px;
-      margin: 0 auto;
+      place-items: center;
+      padding: 24px;
+      background: black;
     }
-    .movement { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px; }
-    .palette { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-    #tap_controls button {
-      min-width: 0;
-      min-height: 44px;
-      border: 2px solid #fff;
+    #opening_screen[hidden] { display: none; }
+    #play_button {
+      min-width: 148px;
+      min-height: 56px;
+      padding: 12px 32px;
+      border: 0;
       border-radius: 6px;
-      font: bold clamp(11px, 3vw, 15px) Arial, sans-serif;
+      background: white;
+      color: black;
+      font: bold 26px Arial, sans-serif;
       cursor: pointer;
       touch-action: manipulation;
-      padding: 4px 1px;
-      -webkit-tap-highlight-color: transparent;
     }
-    .movement button { background: dodgerblue; color: #080b1b; font-size: 17px !important; }
-    .color-button { background: var(--swatch); color: var(--swatch-text); }
-    .color-button[aria-pressed="true"] { outline: 3px solid lawngreen; outline-offset: -3px; border-color: #111; }
-    #tap_controls button:active { transform: scale(0.96); }
     button:focus-visible { outline: 3px solid yellow; outline-offset: 2px; }
     #game_over {
       position: fixed;
@@ -115,7 +103,10 @@
       touch-action: manipulation;
     }
     @media (any-pointer: coarse), (max-width: 760px) {
-      #tap_controls { display: block; }
+      #opening_screen {
+        align-items: end;
+        padding-bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px));
+      }
       .info_board {
         top: max(8px, env(safe-area-inset-top));
         left: max(6px, env(safe-area-inset-left));
@@ -124,36 +115,20 @@
         font-size: 18px;
       }
     }
-    @media (orientation: landscape) and (max-height: 500px) {
-      body { flex-direction: row; }
-      #tap_controls {
-        width: min(42%, 320px);
-        border-top: 0;
-        border-left: 3px solid hotpink;
-        align-content: center;
-        padding-top: max(8px, env(safe-area-inset-top));
-      }
-      .palette { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      #tap_controls button { font-size: 12px; }
-    }
   </style>
-  <script type="module" crossorigin src="/Coloral-1.0/assets/index-BqC71ygX.js"></script>
+  <script type="module" crossorigin src="/Coloral-1.0/assets/index-DTBfLqly.js"></script>
 </head>
 <body id="autoplayer">
-  <main id="game_view">
+  <div id="opening_screen">
+    <button id="play_button" type="button">Play</button>
+  </div>
+  <main id="game_view" inert>
     <div class="info_board" id="score_board">
       Score: <span id="current_score">0</span>
       <button id="music_icon" type="button" aria-label="Toggle music and sound" aria-pressed="false">🔇</button>
     </div>
     <span class="console_board" id="console_text">Console: </span>
   </main>
-  <section id="tap_controls" aria-label="Tap controls">
-    <div class="movement" role="group" aria-label="Move one lane">
-      <button id="move_left" type="button" aria-label="Move left">← Left</button>
-      <button id="move_right" type="button" aria-label="Move right">Right →</button>
-    </div>
-    <div class="palette" id="color_palette" role="group" aria-label="Choose player color"></div>
-  </section>
   <div id="game_over" hidden></div>
 </body>
 </html>
