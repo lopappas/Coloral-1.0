@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Coloral — Speech diagnostics</title>
+  <style>
+    *{box-sizing:border-box}
+    :root{font:16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#142231;background:#f3f7fa}
+    body{margin:0;padding:16px max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+    main{max-width:680px;margin:0 auto}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    header a{color:#15476e;font-size:14px}
+    h1{font-size:clamp(23px,5vw,32px);line-height:1.15;letter-spacing:-.02em;margin:12px 0}
+    h2{font-size:19px;margin:0 0 8px}p{margin:8px 0}
+    .hint{font-size:14px;color:#40566a}
+    nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:18px 0 12px}
+    nav a{min-height:54px;padding:11px 12px;background:white;border:1px solid #c5d3df;border-radius:9px;color:#183349;text-decoration:none;font-weight:650;font-size:14px;display:flex;align-items:center}
+    nav a[aria-current="page"]{background:#173f60;color:white;border-color:#173f60}
+    section{background:white;border:1px solid #d5e0e8;border-radius:12px;padding:16px;margin:12px 0}
+    .actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+    button{min-height:44px;padding:10px 14px;border:1px solid #adbecb;border-radius:8px;background:white;color:#142231;font:inherit;font-weight:600;cursor:pointer;touch-action:manipulation}
+    button:disabled{opacity:.5;cursor:default}
+    #record{display:block;width:100%;min-height:62px;background:#c82430;border:0;color:white;font-size:20px;margin-top:12px}
+    #record[data-active="true"]{background:#86202a}
+    #status{min-height:70px;display:grid;place-items:center;text-align:center;padding:12px;margin:12px 0;border-radius:8px;background:#edf3f7;color:#183349;font-size:20px;font-weight:650;overflow-wrap:anywhere}
+    #status[data-state="success"]{background:#e2f6e8;color:#175b2f}
+    #status[data-state="error"]{background:#fff0ec;color:#982923}
+    #status[data-state="listening"]{background:#ffeded;color:#a91b28}
+    table{border-collapse:collapse;width:100%;font-size:14px;table-layout:fixed}
+    th,td{padding:9px 5px;text-align:right;border-bottom:1px solid #e1e9ef}
+    th:first-child,td:first-child{text-align:left;width:42%}
+    th{font-weight:600;font-size:12px;color:#40566a}
+    pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f8;border-radius:8px;padding:12px;min-height:70px;max-height:300px;overflow:auto;font:12px/1.5 ui-monospace,monospace}
+    textarea{width:100%;min-height:150px;padding:10px;font:13px ui-monospace,monospace}
+    [hidden]{display:none!important}
+  </style>
+</head>
+<body>
+  <main>
+    <header><span>Coloral</span><a href="./">Back to game</a></header>
+    <h1>Speech diagnostics</h1>
+    <p>Try 5 recordings per mode using “red”, “blue” and “green”. Switch modes to reset the recognition session. Your report stays in this tab.</p>
+    <nav aria-label="Test mode">
+      <a href="?mode=baseline" data-mode="baseline">1. Recognition only</a>
+      <a href="?mode=timer" data-mode="timer">2. Recording timer</a>
+      <a href="?mode=permission" data-mode="permission">3. Microphone setup</a>
+      <a href="?mode=effects" data-mode="effects">4. Sound effects</a>
+    </nav>
+    <section>
+      <h2 id="mode-title"></h2>
+      <p class="hint" id="mode-help"></p>
+      <div id="setup-controls" class="actions" hidden>
+        <button id="prepare" type="button"></button>
+        <button id="score" type="button" hidden disabled>Play score sound</button>
+        <button id="death" type="button" hidden disabled>Play death sound</button>
+      </div>
+      <div id="status" role="status" aria-live="polite">Ready</div>
+      <button id="record" type="button">Record</button>
+      <p class="hint" id="setup-status" aria-live="polite"></p>
+      <button id="reset" type="button">Reset test session</button>
+    </section>
+    <section>
+      <h2>Results</h2>
+      <table>
+        <thead><tr><th>Mode</th><th>Color</th><th>Other word</th><th>No result</th><th>Error</th></tr></thead>
+        <tbody id="counts"></tbody>
+      </table>
+      <div class="actions">
+        <button id="copy" type="button">Copy report</button>
+        <button id="clear" type="button">Clear report</button>
+      </div>
+      <p class="hint" id="copy-status" role="status"></p>
+      <textarea id="report" hidden readonly aria-label="Diagnostic report"></textarea>
+      <p class="hint">Only event timings, recognition text and browser details are kept locally in this tab. The page does not store audio or send the report anywhere.</p>
+    </section>
+    <section>
+      <h2>Event log</h2>
+      <pre id="events">No recording yet.</pre>
+    </section>
+  </main>
+  <script type="module" src="/diagnostics.js"></script>
+</body>
+</html>
