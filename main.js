@@ -443,10 +443,30 @@ function resetWallDifficulty() {
   position_decision = true;
 }
 
-//Animate function
-function animate() {
+// Cap only rendering. Keep simulation and collision checks on each browser
+// animation callback, using the existing elapsed-time clock.
+const RENDER_INTERVAL_MS = 1000 / 60;
+const RENDER_TIMING_TOLERANCE_MS = 0.5;
+let nextRenderAt = null;
 
-  if (!gameStarted) return;
+function renderIfDue(timestamp) {
+  // Resynchronize after a slow frame or pause; never render a burst to catch up.
+  if (nextRenderAt === null || timestamp - nextRenderAt >= RENDER_INTERVAL_MS) {
+    nextRenderAt = timestamp;
+  }
+  if (timestamp + RENDER_TIMING_TOLERANCE_MS < nextRenderAt) return;
+  renderer.render(scene, camera);
+  // Preserve the fractional timing remainder on 90/120/144 Hz displays.
+  nextRenderAt += RENDER_INTERVAL_MS;
+}
+
+//Animate function
+function animate(timestamp) {
+
+  if (!gameStarted) {
+    nextRenderAt = null;
+    return;
+  }
 
   if (gameOver == false) {
   // FPS
@@ -540,7 +560,7 @@ function animate() {
   current_score.innerHTML = score;
 
 
-  renderer.render( scene, camera );
+  renderIfDue(timestamp);
 
 }
 renderer.setAnimationLoop( animate );
