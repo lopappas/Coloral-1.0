@@ -25,6 +25,7 @@ const finalScore = document.getElementById("final_score");
 const deathNote = document.getElementById("death_note");
 const versionLabel = document.getElementById("version_label");
 const recordButton = document.getElementById("record_button");
+const speechTranscript = document.getElementById("speech_transcript");
 const cameraTool = document.getElementById("camera_tool");
 const cameraReadout = document.getElementById("camera_readout");
 const cameraAdjustments = document.getElementById("camera_adjustments");
@@ -577,6 +578,7 @@ function resetRun() {
   score = 0;
   current_score.textContent = "0";
   spoken_color = "-999";
+  speechTranscript.textContent = "";
   sm_player.position.set(0, 0.5, 10);
   sm_player.material = color_materials.get("red");
   recordButton.style.setProperty("--ring-color", "red");
@@ -874,7 +876,10 @@ function beginSpeech(session) {
       session.speechDetected = true;
       const commandTranscript = Array.from(event.results, item => item[0]?.transcript?.trim())
         .filter(Boolean).join(" ");
-      if (commandTranscript) session.commandTranscript = commandTranscript;
+      if (commandTranscript) {
+        session.commandTranscript = commandTranscript;
+        speechTranscript.textContent = commandTranscript;
+      }
       const transcript = result[0].transcript.trim();
       if (transcript) {
         session.transcript = transcript;

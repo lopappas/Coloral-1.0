@@ -53,6 +53,25 @@
       min-height: 44px;
     }
     .console_board { display: none; }
+    #speech_transcript {
+      position: absolute;
+      top: max(8px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2;
+      max-width: calc(100% - 24px);
+      color: white;
+      text-shadow: 0 1px 3px #000, 0 0 4px #000;
+      font: bold clamp(18px, 3vw, 26px) Arial, sans-serif;
+      text-align: center;
+      overflow-wrap: anywhere;
+      pointer-events: none;
+    }
+    @media (any-pointer: coarse), (max-width: 760px) {
+      #speech_transcript {
+        top: max(70px, calc(env(safe-area-inset-top) + 60px));
+      }
+    }
     #opening_screen {
       position: fixed;
       inset: 0;
@@ -260,7 +279,7 @@
 <body id="autoplayer">
   <div id="opening_screen">
     <!-- Increment by 0.10 for significant updates or 0.01 for smaller updates. -->
-    <span id="version_label">Version 1.49</span>
+    <span id="version_label">Version 1.50</span>
     <div id="menu_actions">
       <button id="play_button" type="button">Play</button>
       <button id="help_button" type="button" aria-label="How to play" aria-expanded="false" aria-controls="help_panel">?</button>
@@ -283,6 +302,7 @@
       <button id="music_icon" type="button" aria-label="Toggle music and sound" aria-pressed="true">🔊</button>
     </div>
     <span class="console_board" id="console_text">Console: </span>
+    <div id="speech_transcript" role="status" aria-live="polite"></div>
     <section id="camera_tool" hidden aria-label="Camera tool">
       <pre id="camera_readout"></pre>
       <div id="camera_adjustments" hidden>
