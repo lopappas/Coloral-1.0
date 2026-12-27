@@ -27,6 +27,9 @@
     #status[data-state="success"]{background:#e2f6e8;color:#175b2f}
     #status[data-state="error"]{background:#fff0ec;color:#982923}
     #status[data-state="listening"]{background:#ffeded;color:#a91b28}
+    #interim-preview{background:#f1f5f8;padding:12px;border-radius:8px;margin:12px 0}
+    #preview-color{width:64px;height:64px;border:1px solid #adbecb;border-radius:6px;background:#d5e0e8;margin:0 auto 8px}
+    #preview-timing,#final-timing,#comparison{text-align:center;font-size:14px;overflow-wrap:anywhere}
     table{border-collapse:collapse;width:100%;font-size:14px;table-layout:fixed}
     th,td{padding:9px 5px;text-align:right;border-bottom:1px solid #e1e9ef}
     th:first-child,td:first-child{text-align:left;width:42%}
@@ -35,7 +38,7 @@
     textarea{width:100%;min-height:150px;padding:10px;font:13px ui-monospace,monospace}
     [hidden]{display:none!important}
   </style>
-  <script type="module" crossorigin src="/Coloral-1.0/assets/diagnostics-NUOopstH.js"></script>
+  <script type="module" crossorigin src="/Coloral-1.0/assets/diagnostics-Bwhk1H2C.js"></script>
   <link rel="modulepreload" crossorigin href="/Coloral-1.0/assets/three.core-BcZj9lTS.js">
 </head>
 <body>
@@ -48,6 +51,7 @@
       <a href="?mode=timer" data-mode="timer">2. Recording timer</a>
       <a href="?mode=permission" data-mode="permission">3. Microphone setup</a>
       <a href="?mode=effects" data-mode="effects">4. Sound effects</a>
+      <a href="?mode=interim" data-mode="interim">5. Immediate interim color</a>
     </nav>
     <section>
       <h2 id="mode-title"></h2>
@@ -59,6 +63,12 @@
       </div>
       <div id="status" role="status" aria-live="polite">Ready</div>
       <button id="record" type="button">Record</button>
+      <div id="interim-preview" hidden>
+        <div id="preview-color" aria-hidden="true"></div>
+        <p id="preview-timing" aria-live="polite">Waiting for first valid color…</p>
+        <p id="final-timing" aria-live="polite">Waiting for final transcript…</p>
+        <p id="comparison" aria-live="polite"></p>
+      </div>
       <p class="hint" id="setup-status" aria-live="polite"></p>
       <button id="reset" type="button">Reset test session</button>
     </section>
