@@ -173,78 +173,54 @@ gameView.appendChild(renderer.domElement);
 const controls = new OrbitControls( camera, renderer.domElement );
 controls.update();
 
-// Portrait composition: keep the front edge just below the visible screen,
-// aim the far edge one-third down, and widen only as needed for the outer lanes.
-let portraitFramingActive = false;
-function framePortraitCamera(aspect) {
-  const elevation = Math.min(23, Math.max(11, 17 + (0.58 - aspect) * 15));
-  const distance = 18 + Math.max(0, aspect - 0.58) * 5;
-  const frontAngle = Math.atan2(elevation, distance - 15);
-  const farAngle = Math.atan2(elevation, distance + 15);
-
-  // The actual 16 x 30 floor extends from z=-15 to z=15. Position its
-  // front edge 2.5% below the screen so there is no sky beneath it.
-  const pitchFor = tanHalfFov => frontAngle - Math.atan(tanHalfFov * 1.05);
-  const farScreenY = tanHalfFov =>
-    0.5 - Math.tan(pitchFor(tanHalfFov) - farAngle) / (2 * tanHalfFov);
-
-  // Find the narrowest field of view that keeps the far edge near the
-  // laptop composition (one-third down) and the entire player cube
-  // visible at the outermost lane, including a 10% horizontal margin.
-  let low = 0.05;
-  let high = 4;
-  for (let i = 0; i < 24; i++) {
-    const mid = (low + high) / 2;
-    if (farScreenY(mid) < 0.33) low = mid;
-    else high = mid;
-  }
-  const preferredFov = high;
-
-  function outerLaneFits(tanHalfFov) {
-    const pitch = pitchFor(tanHalfFov);
-    // z=10.5, y=1 is the closest top corner of the 1-unit player cube
-    // when it is on x=+/-6. Its x extent is 6.5 units.
-    const depth = Math.sin(pitch) * (elevation - 1) +
-      Math.cos(pitch) * (distance - 10.5);
-    return 6.5 / (depth * tanHalfFov * aspect) <= 0.90;
-  }
-
-  low = preferredFov;
-  high = 4;
-  if (!outerLaneFits(low)) {
-    for (let i = 0; i < 24; i++) {
-      const mid = (low + high) / 2;
-      if (outerLaneFits(mid)) high = mid;
-      else low = mid;
-    }
-  } else {
-    high = low;
-  }
-
-  const pitch = pitchFor(high);
-  camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(high));
-  camera.zoom = 1;
-  camera.position.set(0, elevation, distance);
-  controls.target.set(0, 0, distance - elevation / Math.tan(pitch));
+// Portrait camera: retain a low, front-facing view of the wall openings.
+// The floor extends behind the player only on portrait mobile screens.
+function framePortraitCamera(width, height) {
+  camera.position.set(0, 5.5, 23);
+  controls.target.set(0, 0, 0);
   controls.update();
+  camera.fov = 40;
+  camera.zoom = Math.min(1, camera.aspect / (4 / 3));
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld(true);
+
+  // The opening at the outermost lane reaches x=7, y=2, with its front
+  // face at z=11 when the wall approaches the player at z=10.
+  const openingCorner = new THREE.Vector3(7, 2, 11).project(camera);
+  if (Math.abs(openingCorner.x) > 0.94) {
+    camera.zoom *= 0.94 / Math.abs(openingCorner.x);
+    camera.updateProjectionMatrix();
+  }
+
+  // Shift the composition rather than tilting steeply downward. A lower
+  // viewing angle keeps the front face and the wall's gap visible.
+  const playerY = (1 - new THREE.Vector3(0, 0.5, 10).project(camera).y) / 2;
+  const offsetY = -(0.70 - playerY) * height;
+  camera.setViewOffset(width, height, 0, offsetY, width, height);
+
+  // Keep the original far end at z=-15; extend only the foreground to +23.
+  SM_grass_plane.scale.y = 38 / 30;
+  SM_grass_plane.position.z = 4;
 }
 
-// Size the play area when the screen size or orientation changes.
+let portraitFramingActive = false;
 function resizeGame() {
   const width = Math.max(1, gameView.clientWidth);
   const height = Math.max(1, gameView.clientHeight);
   camera.aspect = width / height;
   controls.enabled = !touchLayout.matches;
+  camera.clearViewOffset();
 
   if (touchLayout.matches && camera.aspect < 1) {
-    framePortraitCamera(camera.aspect);
+    framePortraitCamera(width, height);
     portraitFramingActive = true;
   } else {
-    // Restore the original camera pose on returning from portrait.
     if (portraitFramingActive) {
       camera.position.set(0, 6.6, 23);
       controls.target.set(0, 0, 0);
       controls.update();
+      SM_grass_plane.scale.y = 1;
+      SM_grass_plane.position.z = 0;
       portraitFramingActive = false;
     }
     camera.fov = 40;
@@ -254,11 +230,6 @@ function resizeGame() {
   camera.updateProjectionMatrix();
   renderer.setSize(width, height);
 }
-resizeGame();
-window.addEventListener("resize", resizeGame);
-touchLayout.addEventListener("change", resizeGame);
-if (window.ResizeObserver) new ResizeObserver(resizeGame).observe(gameView);
-
 
 //
 ////Creating 3D objects
@@ -270,6 +241,10 @@ const M_grass_plane = new THREE.MeshBasicMaterial( {color: "#B6FE80", side: THRE
 const SM_grass_plane = new THREE.Mesh( G_grass_plane, M_grass_plane );
 SM_grass_plane.rotation.x = -1.5708;
 scene.add( SM_grass_plane );
+resizeGame();
+window.addEventListener("resize", resizeGame);
+touchLayout.addEventListener("change", resizeGame);
+if (window.ResizeObserver) new ResizeObserver(resizeGame).observe(gameView);
 
 
 
@@ -590,22 +565,28 @@ document.addEventListener("keyup", (event) => {
   else if (key === "d" || key === "arrowright") movePlayer(1);
 });
 
-// Play still checks microphone permission before starting. During gameplay,
-// only the recording button (or Space) starts a single recognition session.
+// One microphone session per tap. Leave Safari's recognizer idle between taps.
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const SpeechGrammarList = window.SpeechGrammarList || window.webkitSpeechGrammarList;
+const isAppleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const SPEECH_PAUSE_MS = 300;
-let recognition;
-let listening = false;
+const SPEECH_START_TIMEOUT = 4500;
+const SPEECH_LISTEN_TIMEOUT = 5000;
+let activeSpeech = null;
 let openingPending = false;
-let recordingRequested = false;
 let resultTimer = null;
-let silenceTimer = null;
+let deferAppleSpeechStart = true;
 
 function setRecordingIndicator(active) {
   recordButton.style.setProperty("--ring-color", sm_player.material.name);
   recordButton.classList.toggle("listening", active);
   recordButton.setAttribute("aria-pressed", String(active));
+}
+
+function setRecordingStarting(active) {
+  recordButton.classList.toggle("starting", active);
+  recordButton.setAttribute("aria-busy", String(active));
 }
 
 function openingFailed(message) {
@@ -623,128 +604,188 @@ function startGame() {
   clock.start();
 }
 
-function startRecognition() {
-  if (!recognition || listening || gameOver) return;
-  listening = true;
-  try {
-    recognition.start();
-  } catch (error) {
-    listening = false;
-    recordingRequested = false;
-    setRecordingIndicator(false);
-    console.log("Could not start speech recognition:", error);
-    if (openingPending) {
-      openingFailed("Could not start the microphone. Check microphone permissions and tap Play to retry.");
-    }
+function recognizedColor(result) {
+  // Safari can include punctuation or the spelling "grey". Accept only
+  // a supported color word, checking recognition alternatives as needed.
+  for (let i = 0; i < result.length; i++) {
+    const color = result[i].transcript.toLowerCase()
+      .replace(/[^a-z]+/g, " ").trim().replace(/^grey$/, "gray");
+    if (color_materials.has(color)) return color;
   }
+  return null;
 }
 
-function requestRecording() {
-  if (!gameStarted || gameOver || !recognition || listening ||
-      recordingRequested || resultTimer !== null) return;
-  recordingRequested = true;
-  startRecognition();
-}
-
-function stopRecording() {
+function applySpeechColor(session) {
+  if (session.resultQueued || !session.bestColor || !gameStarted || gameOver) return;
+  session.resultQueued = true;
+  const color = session.bestColor;
   clearTimeout(resultTimer);
-  clearTimeout(silenceTimer);
-  resultTimer = null;
-  silenceTimer = null;
-  recordingRequested = false;
+  resultTimer = setTimeout(() => {
+    resultTimer = null;
+    if (!gameStarted || gameOver) return;
+    spoken_color = '🎙️ Your last words were: "' + color + '" ... 🪦';
+    selectColor(color);
+  }, SPEECH_PAUSE_MS);
+}
+
+function finishSpeech(session, { abort = false, acceptResult = true } = {}) {
+  if (activeSpeech !== session) return;
+  activeSpeech = null;
+  clearTimeout(session.watchdog);
+  clearTimeout(session.silenceTimer);
+  setRecordingStarting(false);
   setRecordingIndicator(false);
-  if (listening && recognition) {
-    try { recognition.abort(); } catch (error) {
+  if (session.mode === "record" && acceptResult) applySpeechColor(session);
+  if (abort && session.recognition) {
+    try { session.recognition.abort(); } catch (error) {
       console.log("Could not stop speech recognition:", error);
     }
   }
+  if (session.mode === "permission" && openingPending) {
+    openingFailed("Microphone access did not start. Check permissions and tap Play to retry.");
+  }
 }
 
-if (SpeechRecognition) {
+function armSpeechWatchdog(session, duration) {
+  clearTimeout(session.watchdog);
+  session.watchdog = setTimeout(() => {
+    if (activeSpeech === session) finishSpeech(session, { abort: true });
+  }, duration);
+}
+
+function stopAfterPause(session) {
+  clearTimeout(session.silenceTimer);
+  session.silenceTimer = setTimeout(() => {
+    if (activeSpeech !== session || session.stopping) return;
+    session.stopping = true;
+    try {
+      session.recognition.stop();
+      // Some Safari versions omit the end/result event. Do not stay stuck.
+      armSpeechWatchdog(session, 1500);
+    } catch (error) {
+      finishSpeech(session, { abort: true });
+    }
+  }, SPEECH_PAUSE_MS);
+}
+
+function beginSpeech(session) {
+  if (activeSpeech !== session || gameOver) return;
   try {
-    recognition = new SpeechRecognition();
-    if (SpeechGrammarList) {
+    const speech = new SpeechRecognition();
+    session.recognition = speech;
+    if (SpeechGrammarList && !isAppleTouch) {
       try {
         const list = new SpeechGrammarList();
         list.addFromString(`#JSGF V1.0; grammar colors; public <color> = ${colors.join(" | ")};`, 1);
-        recognition.grammars = list;
+        speech.grammars = list;
       } catch (error) {
         console.info("Speech grammar unavailable:", error);
       }
     }
-    recognition.continuous = false;
-    recognition.lang = "en-US";
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
+    speech.continuous = false;
+    speech.lang = "en-US";
+    speech.interimResults = session.mode === "record";
+    speech.maxAlternatives = session.mode === "record" ? 3 : 1;
 
-    recognition.onstart = () => {
-      if (openingPending) {
-        startGame();
-        // The opening permission check must not leave the microphone listening.
-        recognition.abort();
-      } else if (recordingRequested && gameStarted && !gameOver) {
-        setRecordingIndicator(true);
-      }
+    const current = () => activeSpeech === session;
+    const markReady = () => {
+      if (!current() || session.mode !== "record" || session.ready) return;
+      session.ready = true;
+      setRecordingStarting(false);
+      setRecordingIndicator(true);
+      armSpeechWatchdog(session, SPEECH_LISTEN_TIMEOUT);
     };
 
-    recognition.onresult = (event) => {
-      if (!recordingRequested || !gameStarted || gameOver) return;
+    speech.onstart = () => {
+      if (!current()) return;
+      if (session.mode === "permission") {
+        startGame();
+        // Non-iOS uses the existing permission check; stop before gameplay
+        // starts recording. iOS requests permission separately on Play.
+        armSpeechWatchdog(session, 1500);
+        speech.abort();
+      } else {
+        // Some WebKit releases omit audiostart; onstart also signals
+        // that the recognizer has begun listening.
+        markReady();
+      }
+    };
+    speech.onaudiostart = markReady;
+
+    speech.onresult = (event) => {
+      if (!current() || session.mode !== "record" || !gameStarted || gameOver) return;
+      markReady();
       const result = event.results[event.results.length - 1];
       if (!result) return;
-      const color = result[0].transcript.toLowerCase().trim();
-      clearTimeout(resultTimer);
-      resultTimer = setTimeout(() => {
-        resultTimer = null;
-        if (!gameStarted || gameOver) return;
-        spoken_color = '🎙️ Your last words were: "' + color + '" ... 🪦';
-        selectColor(color);
-      }, SPEECH_PAUSE_MS);
-    };
-
-    recognition.onspeechend = () => {
-      if (!recordingRequested) return;
-      clearTimeout(silenceTimer);
-      silenceTimer = setTimeout(() => {
-        silenceTimer = null;
-        if (listening && recordingRequested) {
-          try { recognition.stop(); } catch (error) {
-            console.log("Could not finish speech recognition:", error);
-          }
-        }
-      }, SPEECH_PAUSE_MS);
-    };
-
-    recognition.onspeechstart = () => {
-      clearTimeout(silenceTimer);
-      silenceTimer = null;
-    };
-
-    recognition.onaudioend = () => setRecordingIndicator(false);
-
-    recognition.onend = () => {
-      listening = false;
-      recordingRequested = false;
-      clearTimeout(silenceTimer);
-      silenceTimer = null;
-      setRecordingIndicator(false);
-      if (openingPending) {
-        openingFailed("Microphone access did not start. Check permissions and tap Play to retry.");
+      const color = recognizedColor(result);
+      if (color) session.bestColor = color;
+      if (result.isFinal) {
+        clearTimeout(session.silenceTimer);
+        applySpeechColor(session);
+        armSpeechWatchdog(session, 1500);
+      } else if (session.bestColor) {
+        // If a valid interim word arrives, allow a little silence, then
+        // request the final result instead of waiting indefinitely.
+        stopAfterPause(session);
       }
     };
 
-    recognition.onerror = (event) => {
+    speech.onspeechstart = () => {
+      if (!current()) return;
+      clearTimeout(session.silenceTimer);
+    };
+    speech.onspeechend = () => {
+      if (current() && session.mode === "record") stopAfterPause(session);
+    };
+    speech.onaudioend = () => {
+      if (current()) setRecordingIndicator(false);
+    };
+    speech.onend = () => finishSpeech(session);
+    speech.onerror = (event) => {
+      if (!current()) return;
       console.log("Error occurred in recognition:", event.error);
-      recordingRequested = false;
-      clearTimeout(silenceTimer);
-      silenceTimer = null;
-      setRecordingIndicator(false);
-      if (openingPending) {
-        openingFailed("Microphone access is required. Allow microphone access in your browser and tap Play to retry.");
-      }
+      // Older Safari builds may require recognition.start() directly in
+      // the gesture. On a permission error, the next tap uses that path.
+      if (session.deferred && event.error === "not-allowed") deferAppleSpeechStart = false;
+      finishSpeech(session, { abort: true, acceptResult: session.mode === "record" && event.error === "no-speech" });
     };
+    // This is the only call that opens the speech recognizer's microphone.
+    speech.start();
   } catch (error) {
-    recognition = undefined;
+    console.log("Could not start speech recognition:", error);
+    if (session.deferred) deferAppleSpeechStart = false;
+    finishSpeech(session, { abort: true, acceptResult: false });
   }
+}
+
+function startSpeech(mode) {
+  if (!SpeechRecognition || activeSpeech || gameOver) return;
+  const session = { mode, recognition: null, bestColor: null, ready: false, stopping: false, resultQueued: false };
+  activeSpeech = session;
+  armSpeechWatchdog(session, SPEECH_START_TIMEOUT);
+  if (mode === "record") setRecordingStarting(true);
+
+  if (isAppleTouch && mode === "record" && deferAppleSpeechStart) {
+    session.deferred = true;
+    // Let Safari paint the pressed-button cue before entering the native
+    // audio service. Permission was already requested on the Play gesture.
+    requestAnimationFrame(() => setTimeout(() => beginSpeech(session), 0));
+  } else {
+    beginSpeech(session);
+  }
+}
+
+function requestRecording() {
+  if (!gameStarted || gameOver || activeSpeech || resultTimer !== null) return;
+  startSpeech("record");
+}
+
+function stopRecording() {
+  clearTimeout(resultTimer);
+  resultTimer = null;
+  if (activeSpeech) finishSpeech(activeSpeech, { abort: true, acceptResult: false });
+  setRecordingStarting(false);
+  setRecordingIndicator(false);
 }
 
 recordButton.addEventListener("click", requestRecording);
@@ -755,31 +796,57 @@ document.addEventListener("keydown", (event) => {
     if (!event.repeat) requestRecording();
     return;
   }
-  // Leave native button keyboard activation intact on the opening/game-over screens.
   if (event.target instanceof HTMLButtonElement) return;
   if (event.key === "ArrowLeft" || event.key === "ArrowRight") event.preventDefault();
 });
 
-playButton.addEventListener("click", () => {
-  if (gameStarted || openingPending || listening) return;
-  if (!recognition) {
+playButton.addEventListener("click", async () => {
+  if (gameStarted || openingPending || activeSpeech) return;
+  if (!SpeechRecognition) {
     openingFailed("Speech recognition is not available in this browser. Open Coloral in a browser that supports speech recognition and try again.");
     return;
   }
   openingPending = true;
   playButton.disabled = true;
-  startRecognition();
+
+  if (isAppleTouch && navigator.mediaDevices?.getUserMedia) {
+    // Request actual microphone permission, without starting and immediately
+    // aborting a speech recognition session on iOS. AudioSession is optional.
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = "play-and-record";
+    } catch (error) {
+      console.info("Audio session configuration unavailable:", error);
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(track => track.stop());
+      startGame();
+    } catch (error) {
+      console.log("Microphone permission failed:", error);
+      openingFailed("Microphone access is required. Allow microphone access in your browser and tap Play to retry.");
+    }
+  } else {
+    startSpeech("permission");
+  }
 });
 
 //Audio config
-const audio_listener = new THREE.AudioListener();
-camera.add( audio_listener );
-
-// create a global audio source
-const sound = new THREE.Audio( audio_listener );
-
-// load a sound and set it as the Audio object's buffer
+// Do not instantiate output audio resources on a muted page. On iOS this
+// avoids competing audio-session setup before the microphone is first used.
+let audio_listener;
+let sound;
+let score_sfx;
+let death_sfx;
 const audioLoader = new THREE.AudioLoader();
+
+function initializeGameAudio() {
+  if (audio_listener) return;
+  audio_listener = new THREE.AudioListener();
+  camera.add(audio_listener);
+  sound = new THREE.Audio(audio_listener);
+  score_sfx = new Audio('audio/23. OK_Button_Variation.wav');
+  death_sfx = new Audio('audio/Reject Sound.wav');
+}
 
 
 
@@ -798,9 +865,8 @@ music_icon.addEventListener("mouseout", function() {
 //Audio handler
 let playing_audio = false;
 let first_audio_click = false;
-const score_sfx = new Audio('audio/23. OK_Button_Variation.wav');
-const death_sfx = new Audio('audio/Reject Sound.wav');
 music_icon.addEventListener('click', function() {
+  initializeGameAudio();
 
   if (playing_audio == false) 
   {

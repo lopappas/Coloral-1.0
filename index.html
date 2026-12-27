@@ -85,6 +85,7 @@
       touch-action: manipulation;
       --ring-color: red;
     }
+    #record_button.starting { opacity: 0.65; }
     #record_button.listening::before,
     #record_button.listening::after {
       content: "";
@@ -161,7 +162,7 @@
 <body id="autoplayer">
   <div id="opening_screen">
     <!-- Increment by 0.10 for significant updates or 0.01 for smaller updates. -->
-    <span id="version_label">Version 1.21</span>
+    <span id="version_label">Version 1.22</span>
     <button id="play_button" type="button">Play</button>
   </div>
   <main id="game_view" inert>
