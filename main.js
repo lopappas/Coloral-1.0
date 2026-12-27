@@ -658,15 +658,13 @@ document.addEventListener("keyup", (event) => {
 
 // One microphone session per tap. Leave Safari's recognizer idle between taps.
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-const SpeechGrammarList = window.SpeechGrammarList || window.webkitSpeechGrammarList;
-const SpeechRecognitionPhrase = window.SpeechRecognitionPhrase || window.webkitSpeechRecognitionPhrase;
-const COLOR_RECOGNITION_BOOST = 8;
+// MDN-style recognition: reuse one recognizer without grammar or phrase biasing.
 
 //uses color list
 const grammar = `#JSGF V1.0; grammar colors; public <color> = ${colors.join(
   " | ",
 )};`;
-console.log("grammar");
+console.log("grammar (disabled for MDN-style recognition)");
 console.log(grammar);
 
 //Generate color text as a helper
@@ -690,8 +688,7 @@ const SPEECH_LISTEN_TIMEOUT = 2500;
 const SPEECH_AUDIO_START_FALLBACK_MS = 750;
 let activeSpeech = null;
 let openingPending = false;
-let contextualBiasingUnavailable = false;
-let contextualBiasingConfigured = false;
+let sharedSpeechRecognition = null;
 let speechFeedbackTimer = null;
 
 function setRecordingIndicator(active) {
@@ -722,14 +719,11 @@ function startGame() {
 }
 
 function recognizedColor(result) {
-  // Safari can include punctuation or the spelling "grey". Accept only
-  // a supported color word, checking recognition alternatives as needed.
-  for (let i = 0; i < result.length; i++) {
-    const color = result[i].transcript.toLowerCase()
-      .replace(/[^a-z]+/g, " ").trim().replace(/^grey$/, "gray");
-    if (color_materials.has(color)) return color;
-  }
-  return null;
+  // Like the MDN demo, use the primary transcript. Keep Coloral's existing
+  // punctuation handling and accepted spelling of grey.
+  const color = result[0].transcript.toLowerCase()
+    .replace(/[^a-z]+/g, " ").trim().replace(/^grey$/, "gray");
+  return color_materials.has(color) ? color : null;
 }
 
 // The feedback animation is presentation-only; color commands still apply immediately.
@@ -750,7 +744,7 @@ function speechFailureMessage(error) {
     "network": "Speech recognition network error.",
     "language-not-supported": "Recognition does not support English (US).",
     "bad-grammar": "Speech grammar was rejected.",
-    "phrases-not-supported": "Color biasing unsupported — tap again to retry normally."
+    "phrases-not-supported": "Speech recognition service rejected contextual phrases."
   };
   return messages[error] || ("Speech recognition error: " + error);
 }
@@ -828,6 +822,9 @@ function finishSpeech(session, { abort = false } = {}) {
     showSpeechOutcome(session, abort);
   }
   if (abort && session.recognition) {
+    // Recover from forced cancellation or a broken session without letting
+    // late events from it interfere with the next recording.
+    if (sharedSpeechRecognition === session.recognition) sharedSpeechRecognition = null;
     try { session.recognition.abort(); } catch (error) {
       console.log("Could not stop speech recognition:", error);
     }
@@ -841,7 +838,7 @@ function armSpeechWatchdog(session, duration) {
   clearTimeout(session.watchdog);
   session.watchdog = setTimeout(() => {
     if (activeSpeech === session) {
-      session.failure = session.ready || session.captureEvidenceAt !== null ? "Recognition timed out while processing." : "Microphone did not start in time.";
+      session.failure ||= session.ready || session.captureEvidenceAt !== null ? "Recognition timed out while processing." : "Microphone did not start in time.";
       finishSpeech(session, { abort: true });
     }
   }, duration);
@@ -858,7 +855,7 @@ function endSpeechCapture(session) {
   clearTimeout(session.watchdog);
   setRecordingStarting(false);
   setRecordingIndicator(false);
-  if (!session.recognition || !session.ready) {
+  if (!session.recognition || (!session.ready && session.captureEvidenceAt === null)) {
     session.failure = "Recording ended before the microphone was ready.";
     finishSpeech(session, { abort: true });
     return;
@@ -876,40 +873,16 @@ function endSpeechCapture(session) {
 function beginSpeech(session) {
   if (activeSpeech !== session || gameOver) return;
   try {
-    const speech = new SpeechRecognition();
+    // Configure the reusable recognition instance as in the MDN color demo.
+    if (!sharedSpeechRecognition) {
+      sharedSpeechRecognition = new SpeechRecognition();
+      sharedSpeechRecognition.continuous = false;
+      sharedSpeechRecognition.lang = "en-US";
+      sharedSpeechRecognition.interimResults = false;
+      sharedSpeechRecognition.maxAlternatives = 1;
+    }
+    const speech = sharedSpeechRecognition;
     session.recognition = speech;
-    if (SpeechGrammarList) {
-      try {
-        const list = new SpeechGrammarList();
-        list.addFromString(grammar, 1);
-        speech.grammars = list;
-      } catch (error) {
-        console.info("Speech grammar unavailable:", error);
-      }
-    }
-    // Boost the existing color words only for actual recordings, not permission checks.
-    if (session.mode === "record" && !contextualBiasingUnavailable) {
-      if (typeof SpeechRecognitionPhrase === "function" && "phrases" in speech) {
-        try {
-          speech.phrases = colors.map(color => new SpeechRecognitionPhrase(color, COLOR_RECOGNITION_BOOST));
-          if (!contextualBiasingConfigured) {
-            contextualBiasingConfigured = true;
-            console.info("Color contextual biasing configured. Boost:", COLOR_RECOGNITION_BOOST);
-          }
-        } catch (error) {
-          contextualBiasingUnavailable = true;
-          console.info("Contextual biasing unavailable; using normal recognition:", error);
-        }
-      } else {
-        contextualBiasingUnavailable = true;
-        console.info("Contextual biasing unavailable; using normal recognition.");
-      }
-    }
-    // Listen for one utterance and process only finalized recognition results.
-    speech.continuous = false;
-    speech.lang = "en-US";
-    speech.interimResults = false;
-    speech.maxAlternatives = session.mode === "record" ? 3 : 1;
 
     const current = () => activeSpeech === session;
     const markReady = (source) => {
@@ -947,7 +920,7 @@ function beginSpeech(session) {
     };
 
     speech.onstart = () => {
-      if (!current()) return;
+      if (!current() || session.failure) return;
       if (session.mode === "permission") {
         startGame();
         // Non-iOS uses the existing permission check; stop before gameplay
@@ -987,7 +960,9 @@ function beginSpeech(session) {
       if (current() && session.mode === "record") {
         session.speechEnded = true;
         session.captureEvidenceAt ??= performance.now();
-        if (!session.feedback) showSpeechFeedback("Processing speech…", "processing");
+        if (!session.feedback && !session.failure) showSpeechFeedback("Processing speech…", "processing");
+        // Match MDN: request the result as soon as the utterance ends.
+        endSpeechCapture(session);
       }
     };
     speech.onnomatch = () => {
@@ -999,15 +974,14 @@ function beginSpeech(session) {
 
     speech.onresult = (event) => {
       if (!current() || session.mode !== "record" || !gameStarted || gameOver) return;
-      const result = event.results[event.results.length - 1];
-      if (!result?.length || !result.isFinal || session.resultProcessed) return;
+      const result = event.results[0];
+      if (!result?.length || session.resultProcessed) return;
       session.resultAt ??= performance.now();
       session.captureEvidenceAt ??= session.resultAt;
       session.speechDetected = true;
-      const commandTranscript = Array.from(event.results, item => item[0]?.transcript?.trim())
-        .filter(Boolean).join(" ");
-      if (commandTranscript) session.commandTranscript = commandTranscript;
       const transcript = result[0].transcript.trim();
+      const commandTranscript = transcript;
+      if (commandTranscript) session.commandTranscript = commandTranscript;
       if (transcript) {
         session.transcript = transcript;
         spoken_color = '🎙️ Your last words were: "' + transcript + '" ... 🪦';
@@ -1039,12 +1013,12 @@ function beginSpeech(session) {
         setRecordingStarting(false);
         setRecordingIndicator(false);
         setMusicDucked(false);
-        if (!session.feedback && !session.undetermined) showSpeechFeedback("Processing speech…", "processing");
+        if (!session.feedback && !session.undetermined && !session.failure) showSpeechFeedback("Processing speech…", "processing");
         // Audio has already stopped. Give recognition the remaining window
         // plus its existing processing grace, without calling stop() again.
         const remaining = session.readyAt === null ? SPEECH_LISTEN_TIMEOUT :
           Math.max(0, SPEECH_LISTEN_TIMEOUT - (session.audioEndedAt - session.readyAt));
-        armSpeechWatchdog(session, remaining + 1500);
+        armSpeechWatchdog(session, session.failure ? 1500 : remaining + 1500);
       }
     };
     speech.onend = () => finishSpeech(session);
@@ -1052,14 +1026,21 @@ function beginSpeech(session) {
       if (!current()) return;
       console.log("Error occurred in recognition:", event.error);
       session.browserError = event.error;
-      if (event.error === "phrases-not-supported" && session.mode === "record") {
-        contextualBiasingUnavailable = true;
-        console.info("Contextual biasing rejected by this recognition service. Next recording will use normal recognition.");
-      }
       if (event.error === "no-speech") session.noSpeech = true;
       else session.undetermined = true;
       session.failure = speechFailureMessage(event.error);
-      finishSpeech(session, { abort: true });
+      // Wait for the browser's end event before reusing this recognizer.
+      // Only a missing end event needs the forced-abort recovery path.
+      session.stopping = true;
+      clearTimeout(session.listenTimer);
+      clearTimeout(session.audioStartFallback);
+      setRecordingStarting(false);
+      setRecordingIndicator(false);
+      if (session.mode === "record") {
+        setMusicDucked(false);
+        showSpeechOutcome(session, true);
+      }
+      armSpeechWatchdog(session, 1500);
     };
     // This is the only call that opens the speech recognizer's microphone.
     session.startCalledAt = performance.now();
@@ -1273,9 +1254,11 @@ let playing_audio = true;
 let musicDucked = false;
 const audioLoader = new THREE.AudioLoader();
 const MUSIC_VOLUME = 0.5;
+// Temporarily disable background music; keep score and death effects enabled.
+const BACKGROUND_MUSIC_ENABLED = false;
 
 function updateMusicVolume(duration = 0.18) {
-  if (!sound || !audio_listener) return;
+  if (!BACKGROUND_MUSIC_ENABLED || !sound || !audio_listener) return;
   const gain = sound.gain.gain;
   const now = audio_listener.context.currentTime;
   const target = playing_audio && !musicDucked ? MUSIC_VOLUME : 0;
@@ -1298,7 +1281,7 @@ function setMusicDucked(active) {
 }
 
 function startGameMusic() {
-  if (!gameStarted || !sound || !sound.buffer || sound.isPlaying) return;
+  if (!BACKGROUND_MUSIC_ENABLED || !gameStarted || !sound || !sound.buffer || sound.isPlaying) return;
   try {
     sound.setVolume(playing_audio && !musicDucked ? MUSIC_VOLUME : 0);
     sound.play();
@@ -1309,19 +1292,21 @@ function startGameMusic() {
 
 function prepareGameAudio() {
   // Called from Play or the audio toggle, which are browser user gestures.
-  // Music is enabled by default but cannot autoplay before a gesture.
+  // The effects remain enabled; background music is temporarily disabled.
   try {
     if (!audio_listener) {
       audio_listener = new THREE.AudioListener();
       camera.add(audio_listener);
-      sound = new THREE.Audio(audio_listener);
-      sound.setLoop(true);
       score_sfx = new THREE.Audio(audio_listener);
       death_sfx = new THREE.Audio(audio_listener);
-      audioLoader.load('audio/You Know Me - Jeremy Black.mp3', buffer => {
-        sound.setBuffer(buffer);
-        startGameMusic();
-      });
+      if (BACKGROUND_MUSIC_ENABLED) {
+        sound = new THREE.Audio(audio_listener);
+        sound.setLoop(true);
+        audioLoader.load('audio/You Know Me - Jeremy Black.mp3', buffer => {
+          sound.setBuffer(buffer);
+          startGameMusic();
+        });
+      }
       audioLoader.load('audio/23. OK_Button_Variation.wav', buffer => score_sfx.setBuffer(buffer));
       audioLoader.load('audio/Reject Sound.wav', buffer => death_sfx.setBuffer(buffer));
     }
