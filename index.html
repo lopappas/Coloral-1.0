@@ -53,6 +53,26 @@
       min-height: 44px;
     }
     .console_board { display: none; }
+    #movement_hint {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      pointer-events: none;
+    }
+    #movement_hint[hidden] { display: none; }
+    #movement_hint > span {
+      display: grid;
+      place-items: center;
+      padding: 8px;
+      background: rgba(128, 128, 128, 0.32);
+      color: white;
+      text-align: center;
+      font: bold clamp(14px, 2.4vw, 18px) Arial, sans-serif;
+      text-shadow: 0 1px 3px #000;
+    }
+    #move_left_hint { border-right: 1px solid rgba(255, 255, 255, 0.6); }
     #run_hint {
       position: absolute;
       top: 22%;
@@ -335,13 +355,13 @@
       }
     }
   </style>
-  <script type="module" crossorigin src="/Coloral-1.0/assets/main-Fl4zWhce.js"></script>
+  <script type="module" crossorigin src="/Coloral-1.0/assets/main-bRYNfCDA.js"></script>
   <link rel="modulepreload" crossorigin href="/Coloral-1.0/assets/three.core-BcZj9lTS.js">
 </head>
 <body id="autoplayer">
   <div id="opening_screen">
     <!-- Increment by 0.10 for significant updates or 0.01 for smaller updates. -->
-    <span id="version_label">Version 1.59</span>
+    <span id="version_label">Version 1.60</span>
     <div id="menu_actions">
       <button id="play_button" type="button">Play</button>
       <button id="help_button" type="button" aria-label="How to play" aria-expanded="false" aria-controls="help_panel">?</button>
@@ -359,6 +379,10 @@
     </div>
   </div>
   <main id="game_view" inert>
+    <div id="movement_hint" role="status" aria-live="polite" hidden>
+      <span id="move_left_hint"></span>
+      <span id="move_right_hint"></span>
+    </div>
     <div class="info_board" id="score_board">
       Score: <span id="current_score">0</span>
       <button id="music_icon" type="button" aria-label="Toggle sound effects" aria-pressed="true">🔊</button>
