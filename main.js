@@ -358,7 +358,7 @@ function spawnWall() {
   wall_model.material = getRandomElem(wall_material_list);
   scene.add( wall_model);
   wallArray.push(wall_model);
-  console.log("Spawned wall: " + wall_model.name);
+  console.log("Spawned wall: " + wall_model.name + " | Wall color: " + wall_model.material.name);
 
 
 }
@@ -493,8 +493,6 @@ function animate() {
     }
 
     if (!cameraToolActive && wallArray[0].position.z > 10 && wallArray[0].position.z < 11.5) {
-      console.log("wall color" + wallArray[0].material.name);
-      console.log("player color" + sm_player.material.name);
 
       //safe_position = wallCollision(wallArray[0]);
       if (sm_player.position.x != wallCollision(wallArray[0]) || sm_player.material.name != wallArray[0].material.name){
@@ -708,15 +706,18 @@ function recognizedColor(result) {
 }
 
 function applySpeechColor(session) {
-  if (session.resultQueued || !session.bestColor || !gameStarted || gameOver) return;
+  if (session.resultQueued || !session.transcript || !gameStarted || gameOver) return;
   session.resultQueued = true;
   const color = session.bestColor;
   clearTimeout(resultTimer);
   resultTimer = setTimeout(() => {
     resultTimer = null;
     if (!gameStarted || gameOver) return;
-    spoken_color = '🎙️ Your last words were: "' + color + '" ... 🪦';
-    selectColor(color);
+    if (color && selectColor(color)) {
+      console.log("Player color: " + color);
+    } else {
+      console.log("Unknown word: " + session.transcript);
+    }
   }, SPEECH_PAUSE_MS);
 }
 
@@ -818,7 +819,12 @@ function beginSpeech(session) {
       if (!current() || session.mode !== "record" || !gameStarted || gameOver) return;
       markReady();
       const result = event.results[event.results.length - 1];
-      if (!result) return;
+      if (!result?.length) return;
+      const transcript = result[0].transcript.trim();
+      if (transcript) {
+        session.transcript = transcript;
+        spoken_color = '🎙️ Your last words were: "' + transcript + '" ... 🪦';
+      }
       const color = recognizedColor(result);
       if (color) session.bestColor = color;
       // Keep listening until the 2.5-second window ends (or the user
@@ -851,7 +857,7 @@ function beginSpeech(session) {
 
 function startSpeech(mode) {
   if (!SpeechRecognition || activeSpeech || gameOver) return;
-  const session = { mode, recognition: null, bestColor: null, ready: false, stopping: false, resultQueued: false };
+  const session = { mode, recognition: null, bestColor: null, transcript: "", ready: false, stopping: false, resultQueued: false };
   activeSpeech = session;
   armSpeechWatchdog(session, SPEECH_START_TIMEOUT);
   if (mode === "record") {
