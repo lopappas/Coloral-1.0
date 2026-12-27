@@ -173,18 +173,86 @@ gameView.appendChild(renderer.domElement);
 const controls = new OrbitControls( camera, renderer.domElement );
 controls.update();
 
+// Portrait composition: keep the front edge just below the visible screen,
+// aim the far edge one-third down, and widen only as needed for the outer lanes.
+let portraitFramingActive = false;
+function framePortraitCamera(aspect) {
+  const elevation = Math.min(23, Math.max(11, 17 + (0.58 - aspect) * 15));
+  const distance = 18 + Math.max(0, aspect - 0.58) * 5;
+  const frontAngle = Math.atan2(elevation, distance - 15);
+  const farAngle = Math.atan2(elevation, distance + 15);
+
+  // The actual 16 x 30 floor extends from z=-15 to z=15. Position its
+  // front edge 2.5% below the screen so there is no sky beneath it.
+  const pitchFor = tanHalfFov => frontAngle - Math.atan(tanHalfFov * 1.05);
+  const farScreenY = tanHalfFov =>
+    0.5 - Math.tan(pitchFor(tanHalfFov) - farAngle) / (2 * tanHalfFov);
+
+  // Find the narrowest field of view that keeps the far edge near the
+  // laptop composition (one-third down) and the entire player cube
+  // visible at the outermost lane, including a 10% horizontal margin.
+  let low = 0.05;
+  let high = 4;
+  for (let i = 0; i < 24; i++) {
+    const mid = (low + high) / 2;
+    if (farScreenY(mid) < 0.33) low = mid;
+    else high = mid;
+  }
+  const preferredFov = high;
+
+  function outerLaneFits(tanHalfFov) {
+    const pitch = pitchFor(tanHalfFov);
+    // z=10.5, y=1 is the closest top corner of the 1-unit player cube
+    // when it is on x=+/-6. Its x extent is 6.5 units.
+    const depth = Math.sin(pitch) * (elevation - 1) +
+      Math.cos(pitch) * (distance - 10.5);
+    return 6.5 / (depth * tanHalfFov * aspect) <= 0.90;
+  }
+
+  low = preferredFov;
+  high = 4;
+  if (!outerLaneFits(low)) {
+    for (let i = 0; i < 24; i++) {
+      const mid = (low + high) / 2;
+      if (outerLaneFits(mid)) high = mid;
+      else low = mid;
+    }
+  } else {
+    high = low;
+  }
+
+  const pitch = pitchFor(high);
+  camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(high));
+  camera.zoom = 1;
+  camera.position.set(0, elevation, distance);
+  controls.target.set(0, 0, distance - elevation / Math.tan(pitch));
+  controls.update();
+}
+
 // Size the play area when the screen size or orientation changes.
 function resizeGame() {
   const width = Math.max(1, gameView.clientWidth);
   const height = Math.max(1, gameView.clientHeight);
   camera.aspect = width / height;
-  // On mobile, fit the horizontal field of view of a 16:9 laptop without
-  // cropping the outer lanes. Leave desktop camera framing unchanged.
-  const referenceAspect = touchLayout.matches ? 16 / 9 : 4 / 3;
-  camera.zoom = Math.min(1, camera.aspect / referenceAspect);
+  controls.enabled = !touchLayout.matches;
+
+  if (touchLayout.matches && camera.aspect < 1) {
+    framePortraitCamera(camera.aspect);
+    portraitFramingActive = true;
+  } else {
+    // Restore the original camera pose on returning from portrait.
+    if (portraitFramingActive) {
+      camera.position.set(0, 6.6, 23);
+      controls.target.set(0, 0, 0);
+      controls.update();
+      portraitFramingActive = false;
+    }
+    camera.fov = 40;
+    const referenceAspect = touchLayout.matches ? 16 / 9 : 4 / 3;
+    camera.zoom = Math.min(1, camera.aspect / referenceAspect);
+  }
   camera.updateProjectionMatrix();
   renderer.setSize(width, height);
-  controls.enabled = !touchLayout.matches;
 }
 resizeGame();
 window.addEventListener("resize", resizeGame);
