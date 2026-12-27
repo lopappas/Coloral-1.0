@@ -721,6 +721,14 @@ function applySpeechColor(session) {
   }, SPEECH_PAUSE_MS);
 }
 
+// Log one recognition outcome for each recording, independently of color selection.
+function logVoiceCommand(session, abort) {
+  const outcome = session.commandTranscript ||
+    (session.speechDetected || session.undetermined || (!session.noSpeech && (!session.ready || abort))
+      ? "Indeterminate" : "no words said");
+  console.log("Voice command: " + outcome);
+}
+
 function finishSpeech(session, { abort = false, acceptResult = true } = {}) {
   if (activeSpeech !== session) return;
   activeSpeech = null;
@@ -728,8 +736,11 @@ function finishSpeech(session, { abort = false, acceptResult = true } = {}) {
   clearTimeout(session.listenTimer);
   setRecordingStarting(false);
   setRecordingIndicator(false);
-  if (session.mode === "record") setMusicDucked(false);
-  if (session.mode === "record" && acceptResult) applySpeechColor(session);
+  if (session.mode === "record") {
+    setMusicDucked(false);
+    logVoiceCommand(session, abort);
+    if (acceptResult) applySpeechColor(session);
+  }
   if (abort && session.recognition) {
     try { session.recognition.abort(); } catch (error) {
       console.log("Could not stop speech recognition:", error);
@@ -814,12 +825,22 @@ function beginSpeech(session) {
       }
     };
     speech.onaudiostart = markReady;
+    speech.onspeechstart = () => {
+      if (current() && session.mode === "record") session.speechDetected = true;
+    };
+    speech.onnomatch = () => {
+      if (current() && session.mode === "record") session.undetermined = true;
+    };
 
     speech.onresult = (event) => {
       if (!current() || session.mode !== "record" || !gameStarted || gameOver) return;
       markReady();
       const result = event.results[event.results.length - 1];
       if (!result?.length) return;
+      session.speechDetected = true;
+      const commandTranscript = Array.from(event.results, item => item[0]?.transcript?.trim())
+        .filter(Boolean).join(" ");
+      if (commandTranscript) session.commandTranscript = commandTranscript;
       const transcript = result[0].transcript.trim();
       if (transcript) {
         session.transcript = transcript;
@@ -841,6 +862,8 @@ function beginSpeech(session) {
     speech.onerror = (event) => {
       if (!current()) return;
       console.log("Error occurred in recognition:", event.error);
+      if (event.error === "no-speech") session.noSpeech = true;
+      else session.undetermined = true;
       // Older Safari builds may require recognition.start() directly in
       // the gesture. On a permission error, the next tap uses that path.
       if (session.deferred && event.error === "not-allowed") deferAppleSpeechStart = false;
@@ -857,7 +880,7 @@ function beginSpeech(session) {
 
 function startSpeech(mode) {
   if (!SpeechRecognition || activeSpeech || gameOver) return;
-  const session = { mode, recognition: null, bestColor: null, transcript: "", ready: false, stopping: false, resultQueued: false };
+  const session = { mode, recognition: null, bestColor: null, transcript: "", commandTranscript: "", speechDetected: false, undetermined: false, noSpeech: false, ready: false, stopping: false, resultQueued: false };
   activeSpeech = session;
   armSpeechWatchdog(session, SPEECH_START_TIMEOUT);
   if (mode === "record") {
