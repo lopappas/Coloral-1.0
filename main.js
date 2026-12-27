@@ -13,6 +13,8 @@ import $ from 'jquery';
 //Scene setup
 const scene = new THREE.Scene();
 const gameView = document.getElementById("game_view");
+const openingScreen = document.getElementById("opening_screen");
+const playButton = document.getElementById("play_button");
 const game_over = document.getElementById("game_over");
 const current_score = document.getElementById("current_score");
 const console_text = document.getElementById("console_text");
@@ -39,6 +41,13 @@ const colors = [
   "gray"
   // …
 ];
+
+// Use an existing game color and a high-contrast black or white Play button.
+const openingColor = getRandomElem(colors);
+const lightOpeningColors = ["red", "orange", "yellow", "pink", "white", "gray"];
+openingScreen.style.backgroundColor = openingColor;
+playButton.style.backgroundColor = lightOpeningColors.includes(openingColor) ? "black" : "white";
+playButton.style.color = lightOpeningColors.includes(openingColor) ? "white" : "black";
 
 //Create all wall materials
 let wall_material_list = [];
@@ -161,7 +170,7 @@ gameView.appendChild(renderer.domElement);
 const controls = new OrbitControls( camera, renderer.domElement );
 controls.update();
 
-// Size the actual play area, not the entire screen including the tap panel.
+// Size the play area when the screen size or orientation changes.
 function resizeGame() {
   const width = Math.max(1, gameView.clientWidth);
   const height = Math.max(1, gameView.clientHeight);
@@ -297,6 +306,7 @@ function wallCollision(wall) {
 ////Animation controls
 //
 // loop that runs every frame to render scene and camera
+let gameStarted = false;
 let gameOver = false;
 const clock = new THREE.Clock();
 let time = 0; //in game time
@@ -316,6 +326,8 @@ let position_decision = true;
 
 //Animate function
 function animate() {
+
+  if (!gameStarted) return;
 
   if (gameOver == false) {
   // FPS
@@ -388,6 +400,7 @@ function animate() {
         game_over.innerHTML = "GAME OVER!";
         //game_over.style.color = sm_player.material.name;
         gameOver = true;
+        stopAutomaticSpeech();
         game_over.innerHTML += `<p id="final_score"></p>`;
         document.getElementById("final_score").textContent = "Final score: " + score;
         if (spoken_color != "-999") {
@@ -467,42 +480,35 @@ function gameOverFunction() {
 
 
 // Shared inputs: keyboard, voice, and tap controls all update the same player.
-function movePlayer(direction, wholeLane = false) {
-  if (gameOver) return;
-  const x = sm_player.position.x;
-  const next = wholeLane
-    ? (direction < 0 ? Math.ceil(x / 2) - 1 : Math.floor(x / 2) + 1) * 2
-    : x + direction;
-  sm_player.position.x = Math.max(-6, Math.min(6, next));
+function movePlayer(direction) {
+  if (!gameStarted || gameOver) return;
+  sm_player.position.x = Math.max(-6, Math.min(6, sm_player.position.x + direction));
 }
 
-const palette = document.getElementById("color_palette");
-const colorButtons = new Map();
-
 function selectColor(color) {
-  if (gameOver || !color_materials.has(color)) return false;
+  if (!gameStarted || gameOver || !color_materials.has(color)) return false;
   sm_player.material = color_materials.get(color);
-  for (const [name, button] of colorButtons) {
-    button.setAttribute("aria-pressed", String(name === color));
-  }
   return true;
 }
 
-for (const color of colors) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "color-button";
-  button.textContent = color[0].toUpperCase() + color.slice(1);
-  button.style.setProperty("--swatch", color);
-  button.style.setProperty("--swatch-text",
-    ["green", "blue", "purple", "black"].includes(color) ? "white" : "#111");
-  button.addEventListener("click", () => selectColor(color));
-  palette.appendChild(button);
-  colorButtons.set(color, button);
-}
-selectColor("red");
-document.getElementById("move_left").addEventListener("click", () => movePlayer(-1, true));
-document.getElementById("move_right").addEventListener("click", () => movePlayer(1, true));
+// The entire canvas is the tap surface. A swipe or UI button press is not a tap.
+let activeTap = null;
+gameView.addEventListener("pointerdown", (event) => {
+  if (!gameStarted || gameOver || !event.isPrimary || event.button !== 0 ||
+      event.target.closest("button") ||
+      (event.pointerType === "mouse" && !touchLayout.matches)) return;
+  activeTap = { id: event.pointerId, x: event.clientX, y: event.clientY };
+});
+gameView.addEventListener("pointercancel", () => { activeTap = null; });
+gameView.addEventListener("pointerup", (event) => {
+  if (!activeTap || activeTap.id !== event.pointerId) return;
+  const tap = activeTap;
+  activeTap = null;
+  if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 12) return;
+  const bounds = renderer.domElement.getBoundingClientRect();
+  const direction = event.clientX < bounds.left + bounds.width / 2 ? -1 : 1;
+  movePlayer(direction);
+});
 
 document.addEventListener("keyup", (event) => {
   const key = event.key.toLowerCase();
@@ -510,14 +516,51 @@ document.addEventListener("keyup", (event) => {
   else if (key === "d" || key === "arrowright") movePlayer(1);
 });
 
-// Speech recognition is optional (many mobile and desktop browsers omit it).
+// Starting speech recognition from the Play gesture lets the browser request
+// microphone access. Gameplay begins only when recognition actually starts.
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const SpeechGrammarList = window.SpeechGrammarList || window.webkitSpeechGrammarList;
 let recognition;
 let listening = false;
-function showTapControls() {
-  document.body.classList.add("tap-controls-visible");
-  resizeGame();
+let openingPending = false;
+let automaticListening = false;
+
+function openingFailed(message) {
+  openingPending = false;
+  automaticListening = false;
+  playButton.disabled = false;
+  window.alert(message);
+}
+
+function startGame() {
+  gameStarted = true;
+  openingPending = false;
+  openingScreen.hidden = true;
+  gameView.inert = false;
+  playButton.blur();
+  clock.start();
+}
+
+function startRecognition() {
+  if (!recognition || listening || gameOver) return;
+  listening = true;
+  try {
+    recognition.start();
+  } catch (error) {
+    listening = false;
+    console.log("Could not start speech recognition:", error);
+    if (openingPending) {
+      openingFailed("Could not start the microphone. Check microphone permissions and tap Play to retry.");
+    } else {
+      automaticListening = false;
+    }
+  }
+}
+
+function stopAutomaticSpeech() {
+  if (!automaticListening) return;
+  automaticListening = false;
+  if (listening && recognition) recognition.abort();
 }
 
 if (SpeechRecognition) {
@@ -536,25 +579,50 @@ if (SpeechRecognition) {
     recognition.lang = "en-US";
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
-    recognition.onresult = (event) => {
-      if (gameOver) return;
-      const color = event.results[0][0].transcript.toLowerCase().trim();
-      spoken_color = '🎙️ Your last words were: "' + color + '" ... 🪦';
-      selectColor(color);
+
+    recognition.onstart = () => {
+      if (!openingPending) return;
+      startGame();
+      // Desktop still uses Space to speak after the opening permission check.
+      if (!automaticListening) recognition.abort();
     };
-    recognition.onspeechend = () => recognition.stop();
-    recognition.onend = () => { listening = false; };
-    recognition.onerror = (event) => {
+
+    recognition.onresult = (event) => {
+      if (!gameStarted || gameOver) return;
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const color = event.results[i][0].transcript.toLowerCase().trim();
+        spoken_color = '🎙️ Your last words were: "' + color + '" ... 🪦';
+        selectColor(color);
+      }
+    };
+
+    recognition.onspeechend = () => {
+      if (!automaticListening) recognition.stop();
+    };
+
+    recognition.onend = () => {
       listening = false;
+      if (openingPending) {
+        openingFailed("Microphone access did not start. Check permissions and tap Play to retry.");
+      } else if (automaticListening && gameStarted && !gameOver) {
+        // Some mobile browsers end their recognition session after silence.
+        setTimeout(() => {
+          if (automaticListening && gameStarted && !gameOver) startRecognition();
+        }, 250);
+      }
+    };
+
+    recognition.onerror = (event) => {
       console.log("Error occurred in recognition:", event.error);
-      showTapControls();
+      if (openingPending) {
+        openingFailed("Microphone access is required. Allow microphone access in your browser and tap Play to retry.");
+      } else if (event.error !== "no-speech") {
+        automaticListening = false;
+      }
     };
   } catch (error) {
     recognition = undefined;
-    showTapControls();
   }
-} else {
-  showTapControls();
 }
 
 document.addEventListener("keydown", (event) => {
@@ -562,16 +630,24 @@ document.addEventListener("keydown", (event) => {
   if (event.target instanceof HTMLButtonElement) return;
   if (event.code === "Space") {
     event.preventDefault();
-    if (gameOver || listening || !recognition || event.repeat) return;
-    try {
-      recognition.start();
-      listening = true;
-    } catch (error) {
-      showTapControls();
-    }
+    if (!gameStarted || gameOver || listening || !recognition || event.repeat) return;
+    startRecognition();
   } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
     event.preventDefault();
   }
+});
+
+playButton.addEventListener("click", () => {
+  if (gameStarted || openingPending || listening) return;
+  if (!recognition) {
+    openingFailed("Speech recognition is not available in this browser. Open Coloral in a browser that supports speech recognition and try again.");
+    return;
+  }
+  openingPending = true;
+  playButton.disabled = true;
+  automaticListening = touchLayout.matches;
+  recognition.continuous = automaticListening;
+  startRecognition();
 });
 
 //Audio config
