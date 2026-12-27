@@ -657,6 +657,28 @@ document.addEventListener("keyup", (event) => {
 // One microphone session per tap. Leave Safari's recognizer idle between taps.
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const SpeechGrammarList = window.SpeechGrammarList || window.webkitSpeechGrammarList;
+
+//uses color list
+const grammar = `#JSGF V1.0; grammar colors; public <color> = ${colors.join(
+  " | ",
+)};`;
+console.log("grammar");
+console.log(grammar);
+
+//Generate color text as a helper
+let colorHTML = "";
+colors.forEach((color, i) => {
+  console.log(color, i);
+  if (i != (colors.length) -1){
+    colorHTML += `<span style="font-size: 1em;"> ${colors[i]}, </span>`;
+  } else {
+    colorHTML += `<span style="font-size: 1em;"> ${colors[i]} </span>`;
+  }
+  
+  console.log(colorHTML);
+});
+console_text.innerHTML = "Colors:" + colorHTML;
+
 const isAppleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const SPEECH_PAUSE_MS = 300;
@@ -787,7 +809,7 @@ function beginSpeech(session) {
     if (SpeechGrammarList && !isAppleTouch) {
       try {
         const list = new SpeechGrammarList();
-        list.addFromString(`#JSGF V1.0; grammar colors; public <color> = ${colors.join(" | ")};`, 1);
+        list.addFromString(grammar, 1);
         speech.grammars = list;
       } catch (error) {
         console.info("Speech grammar unavailable:", error);
