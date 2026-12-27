@@ -15,6 +15,8 @@ const scene = new THREE.Scene();
 const gameView = document.getElementById("game_view");
 const openingScreen = document.getElementById("opening_screen");
 const playButton = document.getElementById("play_button");
+const versionLabel = document.getElementById("version_label");
+const recordButton = document.getElementById("record_button");
 const game_over = document.getElementById("game_over");
 const current_score = document.getElementById("current_score");
 const console_text = document.getElementById("console_text");
@@ -48,6 +50,7 @@ const lightOpeningColors = ["red", "orange", "yellow", "pink", "white", "gray"];
 openingScreen.style.backgroundColor = openingColor;
 playButton.style.backgroundColor = lightOpeningColors.includes(openingColor) ? "black" : "white";
 playButton.style.color = lightOpeningColors.includes(openingColor) ? "white" : "black";
+versionLabel.style.color = playButton.style.backgroundColor;
 
 //Create all wall materials
 let wall_material_list = [];
@@ -175,8 +178,10 @@ function resizeGame() {
   const width = Math.max(1, gameView.clientWidth);
   const height = Math.max(1, gameView.clientHeight);
   camera.aspect = width / height;
-  // Preserve the horizontal field of view on narrow portrait screens.
-  camera.zoom = Math.min(1, camera.aspect / (4 / 3));
+  // On mobile, fit the horizontal field of view of a 16:9 laptop without
+  // cropping the outer lanes. Leave desktop camera framing unchanged.
+  const referenceAspect = touchLayout.matches ? 16 / 9 : 4 / 3;
+  camera.zoom = Math.min(1, camera.aspect / referenceAspect);
   camera.updateProjectionMatrix();
   renderer.setSize(width, height);
   controls.enabled = !touchLayout.matches;
@@ -400,7 +405,7 @@ function animate() {
         game_over.innerHTML = "GAME OVER!";
         //game_over.style.color = sm_player.material.name;
         gameOver = true;
-        stopAutomaticSpeech();
+        stopRecording();
         game_over.innerHTML += `<p id="final_score"></p>`;
         document.getElementById("final_score").textContent = "Final score: " + score;
         if (spoken_color != "-999") {
@@ -488,6 +493,7 @@ function movePlayer(direction) {
 function selectColor(color) {
   if (!gameStarted || gameOver || !color_materials.has(color)) return false;
   sm_player.material = color_materials.get(color);
+  recordButton.style.setProperty("--ring-color", color);
   return true;
 }
 
@@ -516,18 +522,26 @@ document.addEventListener("keyup", (event) => {
   else if (key === "d" || key === "arrowright") movePlayer(1);
 });
 
-// Starting speech recognition from the Play gesture lets the browser request
-// microphone access. Gameplay begins only when recognition actually starts.
+// Play still checks microphone permission before starting. During gameplay,
+// only the recording button (or Space) starts a single recognition session.
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const SpeechGrammarList = window.SpeechGrammarList || window.webkitSpeechGrammarList;
+const SPEECH_PAUSE_MS = 300;
 let recognition;
 let listening = false;
 let openingPending = false;
-let automaticListening = false;
+let recordingRequested = false;
+let resultTimer = null;
+let silenceTimer = null;
+
+function setRecordingIndicator(active) {
+  recordButton.style.setProperty("--ring-color", sm_player.material.name);
+  recordButton.classList.toggle("listening", active);
+  recordButton.setAttribute("aria-pressed", String(active));
+}
 
 function openingFailed(message) {
   openingPending = false;
-  automaticListening = false;
   playButton.disabled = false;
   window.alert(message);
 }
@@ -548,19 +562,34 @@ function startRecognition() {
     recognition.start();
   } catch (error) {
     listening = false;
+    recordingRequested = false;
+    setRecordingIndicator(false);
     console.log("Could not start speech recognition:", error);
     if (openingPending) {
       openingFailed("Could not start the microphone. Check microphone permissions and tap Play to retry.");
-    } else {
-      automaticListening = false;
     }
   }
 }
 
-function stopAutomaticSpeech() {
-  if (!automaticListening) return;
-  automaticListening = false;
-  if (listening && recognition) recognition.abort();
+function requestRecording() {
+  if (!gameStarted || gameOver || !recognition || listening ||
+      recordingRequested || resultTimer !== null) return;
+  recordingRequested = true;
+  startRecognition();
+}
+
+function stopRecording() {
+  clearTimeout(resultTimer);
+  clearTimeout(silenceTimer);
+  resultTimer = null;
+  silenceTimer = null;
+  recordingRequested = false;
+  setRecordingIndicator(false);
+  if (listening && recognition) {
+    try { recognition.abort(); } catch (error) {
+      console.log("Could not stop speech recognition:", error);
+    }
+  }
 }
 
 if (SpeechRecognition) {
@@ -581,43 +610,68 @@ if (SpeechRecognition) {
     recognition.maxAlternatives = 1;
 
     recognition.onstart = () => {
-      if (!openingPending) return;
-      startGame();
-      // Desktop still uses Space to speak after the opening permission check.
-      if (!automaticListening) recognition.abort();
-    };
-
-    recognition.onresult = (event) => {
-      if (!gameStarted || gameOver) return;
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const color = event.results[i][0].transcript.toLowerCase().trim();
-        spoken_color = '🎙️ Your last words were: "' + color + '" ... 🪦';
-        selectColor(color);
+      if (openingPending) {
+        startGame();
+        // The opening permission check must not leave the microphone listening.
+        recognition.abort();
+      } else if (recordingRequested && gameStarted && !gameOver) {
+        setRecordingIndicator(true);
       }
     };
 
-    recognition.onspeechend = () => {
-      if (!automaticListening) recognition.stop();
+    recognition.onresult = (event) => {
+      if (!recordingRequested || !gameStarted || gameOver) return;
+      const result = event.results[event.results.length - 1];
+      if (!result) return;
+      const color = result[0].transcript.toLowerCase().trim();
+      clearTimeout(resultTimer);
+      resultTimer = setTimeout(() => {
+        resultTimer = null;
+        if (!gameStarted || gameOver) return;
+        spoken_color = '🎙️ Your last words were: "' + color + '" ... 🪦';
+        selectColor(color);
+      }, SPEECH_PAUSE_MS);
     };
+
+    recognition.onspeechend = () => {
+      if (!recordingRequested) return;
+      clearTimeout(silenceTimer);
+      silenceTimer = setTimeout(() => {
+        silenceTimer = null;
+        if (listening && recordingRequested) {
+          try { recognition.stop(); } catch (error) {
+            console.log("Could not finish speech recognition:", error);
+          }
+        }
+      }, SPEECH_PAUSE_MS);
+    };
+
+    recognition.onspeechstart = () => {
+      clearTimeout(silenceTimer);
+      silenceTimer = null;
+    };
+
+    recognition.onaudioend = () => setRecordingIndicator(false);
 
     recognition.onend = () => {
       listening = false;
+      recordingRequested = false;
+      clearTimeout(silenceTimer);
+      silenceTimer = null;
+      setRecordingIndicator(false);
       if (openingPending) {
         openingFailed("Microphone access did not start. Check permissions and tap Play to retry.");
-      } else if (automaticListening && gameStarted && !gameOver) {
-        // Some mobile browsers end their recognition session after silence.
-        setTimeout(() => {
-          if (automaticListening && gameStarted && !gameOver) startRecognition();
-        }, 250);
       }
     };
 
     recognition.onerror = (event) => {
       console.log("Error occurred in recognition:", event.error);
+      recordingRequested = false;
+      clearTimeout(silenceTimer);
+      silenceTimer = null;
+      setRecordingIndicator(false);
       if (openingPending) {
         openingFailed("Microphone access is required. Allow microphone access in your browser and tap Play to retry.");
-      } else if (event.error !== "no-speech") {
-        automaticListening = false;
       }
     };
   } catch (error) {
@@ -625,16 +679,17 @@ if (SpeechRecognition) {
   }
 }
 
+recordButton.addEventListener("click", requestRecording);
+
 document.addEventListener("keydown", (event) => {
-  // Leave native button keyboard activation intact.
-  if (event.target instanceof HTMLButtonElement) return;
-  if (event.code === "Space") {
+  if (event.code === "Space" && gameStarted && !gameOver) {
     event.preventDefault();
-    if (!gameStarted || gameOver || listening || !recognition || event.repeat) return;
-    startRecognition();
-  } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-    event.preventDefault();
+    if (!event.repeat) requestRecording();
+    return;
   }
+  // Leave native button keyboard activation intact on the opening/game-over screens.
+  if (event.target instanceof HTMLButtonElement) return;
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") event.preventDefault();
 });
 
 playButton.addEventListener("click", () => {
@@ -645,8 +700,6 @@ playButton.addEventListener("click", () => {
   }
   openingPending = true;
   playButton.disabled = true;
-  automaticListening = touchLayout.matches;
-  recognition.continuous = automaticListening;
   startRecognition();
 });
 
