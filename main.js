@@ -20,6 +20,8 @@ const recordButton = document.getElementById("record_button");
 const cameraTool = document.getElementById("camera_tool");
 const cameraReadout = document.getElementById("camera_readout");
 const cameraAdjustments = document.getElementById("camera_adjustments");
+const cameraFovSlider = document.getElementById("camera_fov_slider");
+const cameraFovValue = document.getElementById("camera_fov_value");
 let cameraToolActive = false;
 let cameraCustomized = false;
 const game_over = document.getElementById("game_over");
@@ -178,29 +180,28 @@ gameView.appendChild(renderer.domElement);
 const controls = new OrbitControls( camera, renderer.domElement );
 controls.update();
 
-// Portrait camera: retain a low, front-facing view of the wall openings.
-// The floor extends behind the player only on portrait mobile screens.
+// Portrait baseline calibrated from the iPhone 15 Pro Max play-area
+// screenshot (709 x 1216) and its previous projection in the camera tool.
+const PORTRAIT_REFERENCE_ASPECT = 709 / 1216;
+const PORTRAIT_REFERENCE_ZOOM = 0.35579124073605906;
+const PORTRAIT_REFERENCE_PLAYER_Y = 0.8022299309169385;
+
 function framePortraitCamera(width, height) {
-  camera.position.set(0, 5.5, 23);
-  controls.target.set(0, 0, 0);
-  controls.update();
+  const pitch = THREE.MathUtils.degToRad(-9.4);
+  camera.position.set(0, 7.5, 23);
+  camera.rotation.set(pitch, 0, 0);
+  controls.target.set(0, 0, 23 - 7.5 / Math.tan(-pitch));
+
+  // Preserve the iPhone's horizontal framing on other portrait screens,
+  // fitting the outer lanes without changing the calibrated camera pose.
   camera.fov = 40;
-  camera.zoom = Math.min(1, camera.aspect / (4 / 3));
+  camera.zoom = PORTRAIT_REFERENCE_ZOOM * camera.aspect / PORTRAIT_REFERENCE_ASPECT;
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld(true);
 
-  // The opening at the outermost lane reaches x=7, y=2, with its front
-  // face at z=11 when the wall approaches the player at z=10.
-  const openingCorner = new THREE.Vector3(7, 2, 11).project(camera);
-  if (Math.abs(openingCorner.x) > 0.94) {
-    camera.zoom *= 0.94 / Math.abs(openingCorner.x);
-    camera.updateProjectionMatrix();
-  }
-
-  // Shift the composition rather than tilting steeply downward. A lower
-  // viewing angle keeps the front face and the wall's gap visible.
+  // Keep the cube at the iPhone baseline's vertical screen position.
   const playerY = (1 - new THREE.Vector3(0, 0.5, 10).project(camera).y) / 2;
-  const offsetY = -(0.70 - playerY) * height;
+  const offsetY = -(PORTRAIT_REFERENCE_PLAYER_Y - playerY) * height;
   camera.setViewOffset(width, height, 0, offsetY, width, height);
 
   // Keep the original far end at z=-15; extend only the foreground to +23.
@@ -819,9 +820,14 @@ function updateCameraReadout() {
   const pos = camera.position;
   const rot = camera.rotation;
   const angle = axis => THREE.MathUtils.radToDeg(rot[axis]).toFixed(1);
+  // Display the effective vertical FOV, including the responsive zoom.
+  const fov = camera.getEffectiveFOV().toFixed(1);
   cameraReadout.textContent =
     `Position  X ${pos.x.toFixed(2)}  Y ${pos.y.toFixed(2)}  Z ${pos.z.toFixed(2)}\n` +
-    `Angle °   X ${angle("x")}  Y ${angle("y")}  Z ${angle("z")}`;
+    `Angle °   X ${angle("x")}  Y ${angle("y")}  Z ${angle("z")}\n` +
+    `FOV       ${fov}°`;
+  cameraFovSlider.value = fov;
+  cameraFovValue.textContent = fov + "°";
 }
 
 function resetCameraWalls() {
@@ -869,6 +875,17 @@ cameraAdjustments.addEventListener("click", event => {
   if (cameraKind === "position") camera.position[cameraAxis] += change;
   else if (cameraKind === "rotation") camera.rotation[cameraAxis] += THREE.MathUtils.degToRad(change);
   camera.updateMatrixWorld(true);
+  updateCameraReadout();
+});
+
+cameraFovSlider.addEventListener("input", () => {
+  if (!cameraToolActive) return;
+  const fov = Number(cameraFovSlider.value);
+  if (!Number.isFinite(fov) || fov < 10 || fov > 150) return;
+  // Express the effective angle directly so the slider is WYSIWYG.
+  camera.fov = fov;
+  camera.zoom = 1;
+  camera.updateProjectionMatrix();
   updateCameraReadout();
 });
 
