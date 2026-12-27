@@ -684,7 +684,9 @@ console_text.innerHTML = "Colors:" + colorHTML;
 const isAppleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const SPEECH_START_TIMEOUT = 4500;
-const SPEECH_LISTEN_TIMEOUT = 2500;
+// On iOS/iPadOS allow the recognizer to finish naturally, as in the
+// successful diagnostic baseline. Only stop a stuck recording after 10s.
+const SPEECH_LISTEN_TIMEOUT = isAppleTouch ? 10000 : 2500;
 const SPEECH_AUDIO_START_FALLBACK_MS = 750;
 let activeSpeech = null;
 let openingPending = false;
@@ -694,6 +696,7 @@ let speechFeedbackTimer = null;
 function setRecordingIndicator(active) {
   recordButton.style.setProperty("--ring-color", sm_player.material.name);
   recordButton.classList.toggle("listening", active);
+  recordButton.classList.toggle("natural-listening", active && isAppleTouch);
   recordButton.setAttribute("aria-pressed", String(active));
 }
 
@@ -718,11 +721,18 @@ function startGame() {
   startGameMusic();
 }
 
+// Match only explicitly listed aliases after normalizing the full transcript.
+// Preserve the original transcript for feedback, the death message and logs.
+const colorAliases = new Map([
+  ["grey", "gray"],
+  ["read", "red"]
+]);
+
 function recognizedColor(result) {
-  // Like the MDN demo, use the primary transcript. Keep Coloral's existing
-  // punctuation handling and accepted spelling of grey.
-  const color = result[0].transcript.toLowerCase()
-    .replace(/[^a-z]+/g, " ").trim().replace(/^grey$/, "gray");
+  // Like the MDN demo, use the primary transcript.
+  const normalized = result[0].transcript.toLowerCase()
+    .replace(/[^a-z]+/g, " ").trim();
+  const color = colorAliases.get(normalized) ?? normalized;
   return color_materials.has(color) ? color : null;
 }
 
@@ -907,7 +917,7 @@ function beginSpeech(session) {
       clearTimeout(session.listenTimer);
       setRecordingStarting(false);
       if (confirmedUpgrade) {
-        // Restart the existing 2.5-second ring animation with the confirmed timer.
+        // Restart the rings with the confirmed audio start.
         setRecordingIndicator(false);
         void recordButton.offsetWidth;
       }
