@@ -405,17 +405,42 @@ const clock = new THREE.Clock();
 let time = 0; //in game time
 let delta = 0;
 let off = false;
-let wall_checkpoint = 6;
-let wall_spawn_rate = .15; // higher # makes next wall spawn earlier
-let wall_timer = 6;
+// Wall difficulty uses world units per in-game second and actual spawn count.
+const FIRST_WALL_DELAY = 3;
+const INITIAL_SPAWN_INTERVAL = 10;
+const SPAWN_INTERVAL_STEP = 0.1;
+const MIN_SPAWN_INTERVAL = 6;
+const INITIAL_WALL_SPEED = 1.8;
+const WALL_SPEED_STEP = 0.005;
+const MAX_WALL_SPEED = 2.2;
+let wall_timer = FIRST_WALL_DELAY;
 let total_walls = 0;
 let score = 0;
-let wall_speed = .03;
+let wall_speed = INITIAL_WALL_SPEED;
 let current_safe_position;
 let position_decision = true;
 
 
 
+
+// The first wall starts at exactly the initial speed. Each subsequent
+// spawn increases the shared movement speed and shortens the next interval.
+function spawnNextWall(scheduledTime) {
+  spawnWall();
+  total_walls++;
+  wall_speed = Math.min(MAX_WALL_SPEED, INITIAL_WALL_SPEED + (total_walls - 1) * WALL_SPEED_STEP);
+  const nextInterval = Math.max(MIN_SPAWN_INTERVAL, INITIAL_SPAWN_INTERVAL - (total_walls - 1) * SPAWN_INTERVAL_STEP);
+  wall_timer = scheduledTime + nextInterval;
+  position_decision = true;
+}
+
+function resetWallDifficulty() {
+  wall_timer = FIRST_WALL_DELAY;
+  wall_speed = INITIAL_WALL_SPEED;
+  total_walls = 0;
+  current_safe_position = undefined;
+  position_decision = true;
+}
 
 //Animate function
 function animate() {
@@ -446,24 +471,15 @@ function animate() {
   
 
   //Create wall at specific time
-  if (time > wall_timer && all_walls.length > 0) {
-    wall_checkpoint -= wall_spawn_rate;
-    wall_timer =  wall_timer + wall_checkpoint;
-    spawnWall();
-    if (position_decision == false) {
-      position_decision = true;
-    }
-   }
+  if (time >= wall_timer && all_walls.length > 0) {
+    spawnNextWall(wall_timer);
+  }
 
 
   //if there is a wall spawned...
   if (wallArray.length > 0) {
 
-    //break;
-    total_walls++;
-    wall_speed = wall_speed + .000005 * delta * 60;
-
-    //current_safe_position = wallCollision(wallArray[0]);
+     //current_safe_position = wallCollision(wallArray[0]);
     // console.log(current_safe_position);
     if (position_decision == true) {
       current_safe_position = wallCollision(wallArray[0]);
@@ -473,7 +489,7 @@ function animate() {
 
     //move all walls this rate
     for (let i = 0; i < wallArray.length; i++) {
-      wallArray[i].position.z += wall_speed * delta * 60;
+      wallArray[i].position.z += wall_speed * delta;
     }
 
     if (!cameraToolActive && wallArray[0].position.z > 10 && wallArray[0].position.z < 11.5) {
@@ -559,12 +575,7 @@ function resetRun() {
   wallArray.length = 0;
   time = 0;
   delta = 0;
-  wall_checkpoint = 6;
-  wall_timer = 6;
-  wall_speed = 0.03;
-  total_walls = 0;
-  current_safe_position = undefined;
-  position_decision = true;
+  resetWallDifficulty();
   score = 0;
   current_score.textContent = "0";
   spoken_color = "-999";
@@ -897,13 +908,10 @@ function resetCameraWalls() {
   for (const wall of wallArray) scene.remove(wall);
   wallArray.length = 0;
   time = 0;
-  wall_checkpoint = 6;
-  wall_timer = 6;
-  wall_speed = 0.03;
-  total_walls = 0;
-  position_decision = true;
-  current_safe_position = undefined;
-  if (all_walls.length) spawnWall();
+  resetWallDifficulty();
+  // The editor retains its instant preview wall; subsequent walls use
+  // the same difficulty progression as normal gameplay.
+  if (all_walls.length) spawnNextWall(0);
   clock.start();
 }
 
