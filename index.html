@@ -53,6 +53,24 @@
       min-height: 44px;
     }
     .console_board { display: none; }
+    #run_hint {
+      position: absolute;
+      top: 22%;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 6px 12px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.48);
+      color: white;
+      font: 14px/1.45 Arial, sans-serif;
+      text-align: center;
+      white-space: pre-line;
+      pointer-events: none;
+    }
+    #run_hint[hidden] { display: none; }
     #speech_transcript {
       position: absolute;
       top: max(8px, env(safe-area-inset-top));
@@ -321,7 +339,7 @@
 <body id="autoplayer">
   <div id="opening_screen">
     <!-- Increment by 0.10 for significant updates or 0.01 for smaller updates. -->
-    <span id="version_label">Version 1.58</span>
+    <span id="version_label">Version 1.59</span>
     <div id="menu_actions">
       <button id="play_button" type="button">Play</button>
       <button id="help_button" type="button" aria-label="How to play" aria-expanded="false" aria-controls="help_panel">?</button>
@@ -345,6 +363,7 @@
     </div>
     <span class="console_board" id="console_text">Console: </span>
     <div id="speech_transcript" role="status" aria-live="polite" hidden></div>
+    <div id="run_hint" role="status" aria-live="polite" hidden></div>
     <section id="camera_tool" hidden aria-label="Camera tool">
       <pre id="camera_readout"></pre>
       <div id="camera_adjustments" hidden>

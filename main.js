@@ -26,6 +26,7 @@ const deathNote = document.getElementById("death_note");
 const versionLabel = document.getElementById("version_label");
 const recordButton = document.getElementById("record_button");
 const speechTranscript = document.getElementById("speech_transcript");
+const runHint = document.getElementById("run_hint");
 const cameraTool = document.getElementById("camera_tool");
 const cameraReadout = document.getElementById("camera_readout");
 const cameraAdjustments = document.getElementById("camera_adjustments");
@@ -39,6 +40,22 @@ const console_text = document.getElementById("console_text");
 const music_icon = document.getElementById("music_icon");
 const autoplayer = document.getElementById("autoplayer");
 const touchLayout = window.matchMedia("(any-pointer: coarse), (max-width: 760px)");
+
+// Brief, non-interactive guidance at the beginning of each run.
+let runHintTimer = null;
+let firstWallHintShown = false;
+function hideRunHint() {
+  clearTimeout(runHintTimer);
+  runHintTimer = null;
+  runHint.hidden = true;
+  runHint.textContent = "";
+}
+function showRunHint(message) {
+  clearTimeout(runHintTimer);
+  runHint.textContent = message;
+  runHint.hidden = false;
+  runHintTimer = setTimeout(hideRunHint, 3000);
+}
 
 let spoken_color = "-999";
 
@@ -502,6 +519,11 @@ function animate(timestamp) {
   //Create wall at specific time
   if (time >= wall_timer && all_walls.length > 0) {
     spawnNextWall(wall_timer);
+    if (total_walls === 1 && !cameraToolActive && !firstWallHintShown) {
+      firstWallHintShown = true;
+      const color = wallArray[wallArray.length - 1].material.name;
+      showRunHint("Wall: " + color[0].toUpperCase() + color.slice(1));
+    }
   }
 
 
@@ -579,6 +601,7 @@ renderer.setAnimationLoop( animate );
 
 
 function showGameOverScreen(wallColor) {
+  hideRunHint();
   gameOver = true;
   gameView.inert = true;
   stopRecording();
@@ -594,6 +617,7 @@ function showGameOverScreen(wallColor) {
 }
 
 function resetRun() {
+  hideRunHint();
   stopRecording();
   clearRecordHold();
   activeTap = null;
@@ -747,6 +771,10 @@ function startGame() {
   gameView.inert = false;
   if (!speechTranscript.hidden) showSpeechFeedback("Ready to record", "");
   playButton.blur();
+  firstWallHintShown = false;
+  showRunHint(touchLayout.matches
+    ? "Tap left/right to move\nTap red button, say a color"
+    : "A/D or ←/→ to move\nSpace or red button, say a color");
   clock.start();
   startGameMusic();
 }
@@ -755,7 +783,9 @@ function startGame() {
 // Preserve the original transcript for feedback, the death message and logs.
 const colorAliases = new Map([
   ["grey", "gray"],
-  ["read", "red"]
+  ["read", "red"],
+  ["wait", "white"],
+  ["why", "white"]
 ]);
 
 function recognizedColor(result) {
@@ -1184,6 +1214,7 @@ function resetCameraWalls() {
 
 function openCameraTool() {
   if (!gameStarted || gameOver || cameraToolActive) return;
+  hideRunHint();
   stopRecording();
   cameraToolActive = true;
   cameraCustomized = true;
