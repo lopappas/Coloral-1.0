@@ -417,14 +417,19 @@ let off = false;
 // Wall difficulty uses world units per in-game second and actual spawn count.
 const FIRST_WALL_DELAY = 3;
 const INITIAL_SPAWN_INTERVAL = 10;
+const EARLY_WALL_COUNT = 10;
+const EARLY_SPAWN_INTERVAL_STEP = 0.2;
 const SPAWN_INTERVAL_STEP = 0.1;
 const SLOW_SPAWN_INTERVAL_THRESHOLD = 6;
 const SLOW_SPAWN_INTERVAL_STEP = 0.06;
 const MIN_SPAWN_INTERVAL = 5;
 const INITIAL_WALL_SPEED = 2;
-const WALL_SPEED_STEP = 0.01;
-const MAX_WALL_SPEED = 4;
-const FAST_SPAWN_INTERVAL_STEPS = Math.round((INITIAL_SPAWN_INTERVAL - SLOW_SPAWN_INTERVAL_THRESHOLD) / SPAWN_INTERVAL_STEP);
+const EARLY_WALL_SPEED_STEP = 0.06;
+const WALL_SPEED_STEP = 0.03;
+const MAX_WALL_SPEED = 4.2;
+const EARLY_WALL_STEPS = EARLY_WALL_COUNT - 1;
+const FAST_SPAWN_INTERVAL_STEPS = Math.round((INITIAL_SPAWN_INTERVAL
+  - EARLY_WALL_STEPS * EARLY_SPAWN_INTERVAL_STEP - SLOW_SPAWN_INTERVAL_THRESHOLD) / SPAWN_INTERVAL_STEP);
 let wall_timer = FIRST_WALL_DELAY;
 let total_walls = 0;
 let score = 0;
@@ -440,13 +445,18 @@ let position_decision = true;
 function spawnNextWall(scheduledTime) {
   spawnWall();
   total_walls++;
-  wall_speed = Math.min(MAX_WALL_SPEED, INITIAL_WALL_SPEED + (total_walls - 1) * WALL_SPEED_STEP);
-  const intervalSteps = total_walls - 1;
-  // Decrease by 0.1s until 6s, then by 0.06s until the 5s minimum.
+  const difficultySteps = total_walls - 1;
+  const earlySteps = Math.min(difficultySteps, EARLY_WALL_STEPS);
+  const laterSteps = difficultySteps - earlySteps;
+  wall_speed = Math.min(MAX_WALL_SPEED,
+    INITIAL_WALL_SPEED + earlySteps * EARLY_WALL_SPEED_STEP + laterSteps * WALL_SPEED_STEP);
+  // Walls 2–10 reduce the interval by 0.2s. After that, decrease
+  // by 0.1s until 6s, then by 0.06s until the 5s minimum.
   // Compute from the spawn count to avoid accumulating floating-point drift.
   const nextInterval = Math.max(MIN_SPAWN_INTERVAL,
-    INITIAL_SPAWN_INTERVAL - Math.min(intervalSteps, FAST_SPAWN_INTERVAL_STEPS) * SPAWN_INTERVAL_STEP
-    - Math.max(0, intervalSteps - FAST_SPAWN_INTERVAL_STEPS) * SLOW_SPAWN_INTERVAL_STEP);
+    INITIAL_SPAWN_INTERVAL - earlySteps * EARLY_SPAWN_INTERVAL_STEP
+    - Math.min(laterSteps, FAST_SPAWN_INTERVAL_STEPS) * SPAWN_INTERVAL_STEP
+    - Math.max(0, laterSteps - FAST_SPAWN_INTERVAL_STEPS) * SLOW_SPAWN_INTERVAL_STEP);
   wall_timer = scheduledTime + nextInterval;
   position_decision = true;
 }
