@@ -685,9 +685,9 @@ console_text.innerHTML = "Colors:" + colorHTML;
 const isAppleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const SPEECH_START_TIMEOUT = 4500;
-// On iOS/iPadOS allow the recognizer to finish naturally, as in the
-// successful diagnostic baseline. Only stop a stuck recording after 10s.
-const SPEECH_LISTEN_TIMEOUT = isAppleTouch ? 10000 : 2500;
+// On every device allow recognition to finish naturally, as in the
+// successful interim diagnostic test. Only stop a stuck recording after 10s.
+const SPEECH_LISTEN_TIMEOUT = 10000;
 const SPEECH_AUDIO_START_FALLBACK_MS = 750;
 let activeSpeech = null;
 let openingPending = false;
@@ -697,7 +697,7 @@ let speechFeedbackTimer = null;
 function setRecordingIndicator(active) {
   recordButton.style.setProperty("--ring-color", sm_player.material.name);
   recordButton.classList.toggle("listening", active);
-  recordButton.classList.toggle("natural-listening", active && isAppleTouch);
+  recordButton.classList.toggle("natural-listening", active);
   recordButton.setAttribute("aria-pressed", String(active));
 }
 
