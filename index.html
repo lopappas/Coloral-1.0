@@ -7,6 +7,9 @@
   <meta name="description" content="Color based speech recognition and tap control arcade web game">
   <title>Coloral</title>
   <link rel="icon" href="textures/icons8-cube-32.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Tomorrow:wght@600&amp;display=swap" rel="stylesheet">
   <style>
     * { box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
@@ -151,6 +154,43 @@
       background: black;
     }
     #opening_screen[hidden] { display: none; }
+    #menu_title {
+      position: absolute;
+      left: 50%;
+      top: calc(50% - clamp(70px, 21vh, 156px));
+      margin: 0;
+      font-family: "Tomorrow", sans-serif;
+      font-weight: 600;
+      font-style: normal;
+      font-size: clamp(42px, min(10vw, 18vh), 128px);
+      line-height: 1;
+      white-space: nowrap;
+      color: #FF5C41;
+      -webkit-text-stroke: 1px rgba(0, 0, 0, 0.6);
+      pointer-events: none;
+      -webkit-user-select: none;
+      user-select: none;
+      --title-drift: clamp(12px, 4vw, 42px);
+      animation: menu-title-drift 8s ease-in-out infinite alternate,
+                 menu-title-colors 20s steps(1, end) infinite;
+    }
+    @keyframes menu-title-drift {
+      from { transform: translate(calc(-50% - var(--title-drift)), -50%); }
+      to { transform: translate(calc(-50% + var(--title-drift)), -50%); }
+    }
+    @keyframes menu-title-colors {
+      0%, 100% { color: #FF5C41; }
+      20% { color: #FFDC58; }
+      40% { color: #35DDA0; }
+      60% { color: #57A8FF; }
+      80% { color: #E181FF; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #menu_title {
+        transform: translate(-50%, -50%);
+        animation: menu-title-colors 20s steps(1, end) infinite;
+      }
+    }
     #version_label {
       position: absolute;
       top: max(10px, env(safe-area-inset-top));
@@ -296,6 +336,10 @@
         align-items: end;
         padding-bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px));
       }
+      #menu_title {
+        top: 50%;
+        font-size: clamp(36px, min(15vw, 20vh), 96px);
+      }
       .info_board {
         top: max(8px, env(safe-area-inset-top));
         left: max(6px, env(safe-area-inset-left));
@@ -309,7 +353,8 @@
 <body id="autoplayer">
   <div id="opening_screen">
     <!-- Increment by 0.10 for significant updates or 0.01 for smaller updates. -->
-    <span id="version_label">Version 1.61</span>
+    <span id="version_label">Version 1.62</span>
+    <h1 id="menu_title">Colorol</h1>
     <div id="menu_actions">
       <button id="play_button" type="button">Play</button>
     </div>
