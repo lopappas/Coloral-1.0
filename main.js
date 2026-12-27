@@ -27,6 +27,9 @@ const versionLabel = document.getElementById("version_label");
 const recordButton = document.getElementById("record_button");
 const speechTranscript = document.getElementById("speech_transcript");
 const runHint = document.getElementById("run_hint");
+const movementHint = document.getElementById("movement_hint");
+const moveLeftHint = document.getElementById("move_left_hint");
+const moveRightHint = document.getElementById("move_right_hint");
 const cameraTool = document.getElementById("camera_tool");
 const cameraReadout = document.getElementById("camera_readout");
 const cameraAdjustments = document.getElementById("camera_adjustments");
@@ -49,9 +52,17 @@ function hideRunHint() {
   runHintTimer = null;
   runHint.hidden = true;
   runHint.textContent = "";
+  movementHint.hidden = true;
+}
+function showMovementHint() {
+  hideRunHint();
+  moveLeftHint.textContent = touchLayout.matches ? "Tap to move" : "A / ← to move";
+  moveRightHint.textContent = touchLayout.matches ? "Tap to move" : "D / → to move";
+  movementHint.hidden = false;
+  runHintTimer = setTimeout(hideRunHint, 3000);
 }
 function showRunHint(message) {
-  clearTimeout(runHintTimer);
+  hideRunHint();
   runHint.textContent = message;
   runHint.hidden = false;
   runHintTimer = setTimeout(hideRunHint, 3000);
@@ -522,7 +533,7 @@ function animate(timestamp) {
     if (total_walls === 1 && !cameraToolActive && !firstWallHintShown) {
       firstWallHintShown = true;
       const color = wallArray[wallArray.length - 1].material.name;
-      showRunHint("Wall: " + color[0].toUpperCase() + color.slice(1));
+      showRunHint('Tap red button, then say: "' + color[0].toUpperCase() + color.slice(1) + '"');
     }
   }
 
@@ -772,9 +783,7 @@ function startGame() {
   if (!speechTranscript.hidden) showSpeechFeedback("Ready to record", "");
   playButton.blur();
   firstWallHintShown = false;
-  showRunHint(touchLayout.matches
-    ? "Tap left/right to move\nTap red button, say a color"
-    : "A/D or ←/→ to move\nSpace or red button, say a color");
+  showMovementHint();
   clock.start();
   startGameMusic();
 }
