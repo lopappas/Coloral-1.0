@@ -657,6 +657,8 @@ document.addEventListener("keyup", (event) => {
 // One microphone session per tap. Leave Safari's recognizer idle between taps.
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const SpeechGrammarList = window.SpeechGrammarList || window.webkitSpeechGrammarList;
+const SpeechRecognitionPhrase = window.SpeechRecognitionPhrase || window.webkitSpeechRecognitionPhrase;
+const COLOR_RECOGNITION_BOOST = 8;
 
 //uses color list
 const grammar = `#JSGF V1.0; grammar colors; public <color> = ${colors.join(
@@ -686,6 +688,8 @@ const SPEECH_LISTEN_TIMEOUT = 2500;
 let activeSpeech = null;
 let openingPending = false;
 let deferAppleSpeechStart = true;
+let contextualBiasingUnavailable = false;
+let contextualBiasingConfigured = false;
 
 function setRecordingIndicator(active) {
   recordButton.style.setProperty("--ring-color", sm_player.material.name);
@@ -806,6 +810,24 @@ function beginSpeech(session) {
         console.info("Speech grammar unavailable:", error);
       }
     }
+    // Boost the existing color words only for actual recordings, not permission checks.
+    if (session.mode === "record" && !contextualBiasingUnavailable) {
+      if (typeof SpeechRecognitionPhrase === "function" && "phrases" in speech) {
+        try {
+          speech.phrases = colors.map(color => new SpeechRecognitionPhrase(color, COLOR_RECOGNITION_BOOST));
+          if (!contextualBiasingConfigured) {
+            contextualBiasingConfigured = true;
+            console.info("Color contextual biasing configured. Boost:", COLOR_RECOGNITION_BOOST);
+          }
+        } catch (error) {
+          contextualBiasingUnavailable = true;
+          console.info("Contextual biasing unavailable; using normal recognition:", error);
+        }
+      } else {
+        contextualBiasingUnavailable = true;
+        console.info("Contextual biasing unavailable; using normal recognition.");
+      }
+    }
     // Listen for one utterance and process only finalized recognition results.
     speech.continuous = false;
     speech.lang = "en-US";
@@ -871,6 +893,10 @@ function beginSpeech(session) {
     speech.onerror = (event) => {
       if (!current()) return;
       console.log("Error occurred in recognition:", event.error);
+      if (event.error === "phrases-not-supported" && session.mode === "record") {
+        contextualBiasingUnavailable = true;
+        console.info("Contextual biasing rejected by this recognition service. Next recording will use normal recognition.");
+      }
       if (event.error === "no-speech") session.noSpeech = true;
       else session.undetermined = true;
       // Older Safari builds may require recognition.start() directly in
