@@ -12,6 +12,13 @@ import $ from 'jquery';
 
 //Scene setup
 const scene = new THREE.Scene();
+const gameView = document.getElementById("game_view");
+const game_over = document.getElementById("game_over");
+const current_score = document.getElementById("current_score");
+const console_text = document.getElementById("console_text");
+const music_icon = document.getElementById("music_icon");
+const autoplayer = document.getElementById("autoplayer");
+const touchLayout = window.matchMedia("(any-pointer: coarse), (max-width: 760px)");
 
 let spoken_color = "-999";
 
@@ -88,7 +95,7 @@ for (let i = 0; i<total_models; i++) {
     , undefined, function ( error ) {
       console.log("fail!");
       console.error( error );
-      console.log('objs/' + wall_type + '.glb');
+      console.log('objs/' + model_urls[i] + '.glb');
 
     } );
 
@@ -146,14 +153,29 @@ camera.rotation.x = 0;
 
 //Render setup
 const renderer = new THREE.WebGLRenderer();
-renderer.setSize( window.innerWidth, window.innerHeight );
-document.body.appendChild( renderer.domElement );
+gameView.appendChild(renderer.domElement);
 
 
 
 //Orbit controls
 const controls = new OrbitControls( camera, renderer.domElement );
 controls.update();
+
+// Size the actual play area, not the entire screen including the tap panel.
+function resizeGame() {
+  const width = Math.max(1, gameView.clientWidth);
+  const height = Math.max(1, gameView.clientHeight);
+  camera.aspect = width / height;
+  // Preserve the horizontal field of view on narrow portrait screens.
+  camera.zoom = Math.min(1, camera.aspect / (4 / 3));
+  camera.updateProjectionMatrix();
+  renderer.setSize(width, height);
+  controls.enabled = !touchLayout.matches;
+}
+resizeGame();
+window.addEventListener("resize", resizeGame);
+touchLayout.addEventListener("change", resizeGame);
+if (window.ResizeObserver) new ResizeObserver(resizeGame).observe(gameView);
 
 
 //
@@ -229,7 +251,7 @@ function spawnWall() {
 
 
   let wall_model;
-  wall_model = getRandomElem(all_walls);
+  wall_model = getRandomElem(all_walls).clone();
   wall_model.position.set(0,1,-10);
   wall_model.material = getRandomElem(wall_material_list);
   scene.add( wall_model);
@@ -314,12 +336,12 @@ function animate() {
 
 
   //Track time
-  delta = clock.getDelta();
-  time += delta;
+  delta = Math.min(clock.getDelta(), 0.1);
+  if (all_walls.length > 0) time += delta;
   
 
   //Create wall at specific time
-  if (time > wall_timer) {
+  if (time > wall_timer && all_walls.length > 0) {
     wall_checkpoint -= wall_spawn_rate;
     wall_timer =  wall_timer + wall_checkpoint;
     spawnWall();
@@ -334,7 +356,7 @@ function animate() {
 
     //break;
     total_walls++;
-    wall_speed = wall_speed +.000005;
+    wall_speed = wall_speed + .000005 * delta * 60;
 
     //current_safe_position = wallCollision(wallArray[0]);
     // console.log(current_safe_position);
@@ -346,7 +368,7 @@ function animate() {
 
     //move all walls this rate
     for (let i = 0; i < wallArray.length; i++) {
-      wallArray[i].position.z += wall_speed;
+      wallArray[i].position.z += wall_speed * delta * 60;
     }
 
     if (wallArray[0].position.z > 10 && wallArray[0].position.z < 11.5) {
@@ -354,27 +376,28 @@ function animate() {
       console.log("player color" + sm_player.material.name);
 
       //safe_position = wallCollision(wallArray[0]);
-      if (sm_player.position.x != current_safe_position || sm_player.material.name != wallArray[0].material.name){
+      if (sm_player.position.x != wallCollision(wallArray[0]) || sm_player.material.name != wallArray[0].material.name){
         game_over.style.backgroundColor = wallArray[0].material.name;
         if (playing_audio == true) 
         {
           death_sfx.play();
         } 
+        game_over.hidden = false;
         $("#game_over").fadeIn("slow");
         //game_over.style.display = "block";
         game_over.innerHTML = "GAME OVER!";
         //game_over.style.color = sm_player.material.name;
         gameOver = true;
         game_over.innerHTML += `<p id="final_score"></p>`;
-        final_score.innerHTML = "Final score: " + score;
+        document.getElementById("final_score").textContent = "Final score: " + score;
         if (spoken_color != "-999") {
           game_over.innerHTML += `<p id="death_note"></p>`;
-          death_note.innerHTML = spoken_color;
+          document.getElementById("death_note").textContent = spoken_color;
         }
-        game_over.innerHTML += `<span id="replay" hidden>Play Again?</span>`;
+        game_over.innerHTML += `<button id="replay" type="button" style="display:none">Play Again?</button>`;
         //replay.style.borderColor = sm_player.material.name;
         $("#replay").fadeIn("3000");
-        replay.onclick = function() {
+        document.getElementById("replay").onclick = function() {
           window.location.reload();
         };
 
@@ -443,166 +466,113 @@ function gameOverFunction() {
 
 
 
-// //old script
-document.addEventListener("keyup", onDocumentKeyUp, false);
-//let LLL_Wall = this.getObjectByName("LLL_Wall");
-//let pill = this.getObjectByName("pill");
+// Shared inputs: keyboard, voice, and tap controls all update the same player.
+function movePlayer(direction, wholeLane = false) {
+  if (gameOver) return;
+  const x = sm_player.position.x;
+  const next = wholeLane
+    ? (direction < 0 ? Math.ceil(x / 2) - 1 : Math.floor(x / 2) + 1) * 2
+    : x + direction;
+  sm_player.position.x = Math.max(-6, Math.min(6, next));
+}
 
+const palette = document.getElementById("color_palette");
+const colorButtons = new Map();
 
-
-document.addEventListener('keydown', function(event) {
-  if (event.keyCode === 32 || event.key === " ") {
-   if(["Space"].indexOf(event.code) > -1) {
-        event.preventDefault();
-    }
-    recognition.start();
-    console.log("Ready to receive a color command.");
-    console.log('Spacebar pressed');
+function selectColor(color) {
+  if (gameOver || !color_materials.has(color)) return false;
+  sm_player.material = color_materials.get(color);
+  for (const [name, button] of colorButtons) {
+    button.setAttribute("aria-pressed", String(name === color));
   }
+  return true;
+}
+
+for (const color of colors) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "color-button";
+  button.textContent = color[0].toUpperCase() + color.slice(1);
+  button.style.setProperty("--swatch", color);
+  button.style.setProperty("--swatch-text",
+    ["green", "blue", "purple", "black"].includes(color) ? "white" : "#111");
+  button.addEventListener("click", () => selectColor(color));
+  palette.appendChild(button);
+  colorButtons.set(color, button);
+}
+selectColor("red");
+document.getElementById("move_left").addEventListener("click", () => movePlayer(-1, true));
+document.getElementById("move_right").addEventListener("click", () => movePlayer(1, true));
+
+document.addEventListener("keyup", (event) => {
+  const key = event.key.toLowerCase();
+  if (key === "a" || key === "arrowleft") movePlayer(-1);
+  else if (key === "d" || key === "arrowright") movePlayer(1);
 });
 
+// Speech recognition is optional (many mobile and desktop browsers omit it).
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const SpeechGrammarList = window.SpeechGrammarList || window.webkitSpeechGrammarList;
+let recognition;
+let listening = false;
+function showTapControls() {
+  document.body.classList.add("tap-controls-visible");
+  resizeGame();
+}
 
-
-// movement - please calibrate these values
-const xSpeed = 1.0;
-
-
-function onDocumentKeyUp(event) {
-    if(["Space"].indexOf(event.code) > -1) {
-        //console.log(["Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].indexOf(event.code))
-        event.preventDefault();
+if (SpeechRecognition) {
+  try {
+    recognition = new SpeechRecognition();
+    if (SpeechGrammarList) {
+      try {
+        const list = new SpeechGrammarList();
+        list.addFromString(`#JSGF V1.0; grammar colors; public <color> = ${colors.join(" | ")};`, 1);
+        recognition.grammars = list;
+      } catch (error) {
+        console.info("Speech grammar unavailable:", error);
+      }
     }
-    let keyCode = event.which;
-
-    //a key
-    if (keyCode == 65 && sm_player.position.x >= -6)
-    {
-      sm_player.position.x -= xSpeed;
-    } 
-
-    //d key
-    else if (keyCode == 68 && sm_player.position.x <= 6) 
-    {
-      sm_player.position.x += xSpeed;
-    }
-
-};
-
-
-
-
-
-//speech recognition
-const SpeechRecognition =
-  window.SpeechRecognition || window.webkitSpeechRecognition;
-const SpeechGrammarList =
-  window.SpeechGrammarList || window.webkitSpeechGrammarList;
-const SpeechRecognitionEvent =
-  window.SpeechRecognitionEvent || window.webkitSpeechRecognitionEvent;
-
-
-
-//uses color list
-const grammar = `#JSGF V1.0; grammar colors; public <color> = ${colors.join(
-  " | ",
-)};`;
-console.log("grammar");
-console.log(grammar);
-
-const recognition = new SpeechRecognition();
-const speechRecognitionList = new SpeechGrammarList();
-
-speechRecognitionList.addFromString(grammar, 1);
-
-
-recognition.grammars = speechRecognitionList;
-recognition.continuous = false;
-recognition.lang = "en-US";
-recognition.interimResults = false;
-recognition.maxAlternatives = 1;
-
-
-//const diagnostic = document.querySelector(".output");
-//const bg = document.querySelector("html");
-//const hints = document.querySelector(".hints");
-
-
-//Generate color text as a helper
-let colorHTML = "";
-colors.forEach((color, i) => {
-  console.log(color, i);
-  if (i != (colors.length) -1){
-    colorHTML += `<span style="font-size: 1em;"> ${colors[i]}, </span>`;
-  } else {
-    colorHTML += `<span style="font-size: 1em;"> ${colors[i]} </span>`;
+    recognition.continuous = false;
+    recognition.lang = "en-US";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = (event) => {
+      if (gameOver) return;
+      const color = event.results[0][0].transcript.toLowerCase().trim();
+      spoken_color = '🎙️ Your last words were: "' + color + '" ... 🪦';
+      selectColor(color);
+    };
+    recognition.onspeechend = () => recognition.stop();
+    recognition.onend = () => { listening = false; };
+    recognition.onerror = (event) => {
+      listening = false;
+      console.log("Error occurred in recognition:", event.error);
+      showTapControls();
+    };
+  } catch (error) {
+    recognition = undefined;
+    showTapControls();
   }
-  
-  console.log(colorHTML);
+} else {
+  showTapControls();
+}
+
+document.addEventListener("keydown", (event) => {
+  // Leave native button keyboard activation intact.
+  if (event.target instanceof HTMLButtonElement) return;
+  if (event.code === "Space") {
+    event.preventDefault();
+    if (gameOver || listening || !recognition || event.repeat) return;
+    try {
+      recognition.start();
+      listening = true;
+    } catch (error) {
+      showTapControls();
+    }
+  } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+  }
 });
-console_text.innerHTML = "Colors:" + colorHTML;
-
-//hints.innerHTML = `Tap or click then say a color to change the background color of the app. Try ${colorHTML}.`;
-
-// document.body.onclick = () => {
-//   recognition.start();
-//   console.log("Ready to receive a color command.");
-// };
-
-
-recognition.onresult = (event) => {
-  const colorRaw = event.results[0][0].transcript;
-  let color = colorRaw.toLowerCase();
-  spoken_color = "🎙️ Your last words were: \"" + color + "\" ... 🪦";
-  console.log("spoken color: " + color);
-  //console.log(color);
-  if (!colors.includes(color)) {
-    console.log("I didn't recognize that color.");
-    return;
-  } else {
-    sm_player.material = new THREE.MeshBasicMaterial( { color: color, name: color } );
-  }
-  
-
-
-  //diagnostic.textContent = `Result received: ${color}.`;
-  //bg.style.backgroundColor = color; //adjust background color
-  //objColor = color;
-  // if (color == "mosaic") {
-  //   const loader = new THREE.TextureLoader();
-  //   const texture = loader.load( 'public/textures/mosaic.png' );
-  //   texture.colorSpace = THREE.SRGBColorSpace;
-   
-  //   cube.material = new THREE.MeshBasicMaterial({
-  //     map: texture
-  //   });
-  // } else {
-  //   sm_player.material = new THREE.MeshBasicMaterial( { color: color, name: color } );
-  // }
-  
-  //new THREE.MeshBasicMaterial( { color: objColor } );
-  console.log(`Confidence: ${event.results[0][0].confidence}`);
-  console.log(color);
-};
-
-
-
-recognition.onspeechend = () => {
-  recognition.stop();
-};
-
-recognition.onnomatch = (event) => {
-  console.log("I didn't recognize that color.");
-};
-
-
-
-recognition.onerror = (event) => {
-  console.log(`Error occurred in recognition: ${event.error}`);
-};
-
-
-
-
 
 //Audio config
 const audio_listener = new THREE.AudioListener();
@@ -640,12 +610,15 @@ music_icon.addEventListener('click', function() {
     music_icon.innerHTML = "🔊";
     autoplayer.muted = false;
     playing_audio = true;
+    music_icon.setAttribute("aria-pressed", "true");
+    audio_listener.context.resume().catch(console.warn);
   } 
   else if (playing_audio == true) 
   {
     music_icon.innerHTML = "🔇";
     autoplayer.muted = true;
     playing_audio = false;
+    music_icon.setAttribute("aria-pressed", "false");
   }
 
 
@@ -657,7 +630,7 @@ music_icon.addEventListener('click', function() {
       audioLoader.load( 'audio/You Know Me - Jeremy Black.mp3', function( buffer ) {
       sound.setBuffer( buffer );
       sound.setLoop( true );
-      sound.setVolume( 0.5 );
+      sound.setVolume(playing_audio ? 0.5 : 0);
       sound.play();
     });
     }
