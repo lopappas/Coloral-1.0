@@ -578,7 +578,7 @@ function resetRun() {
   score = 0;
   current_score.textContent = "0";
   spoken_color = "-999";
-  speechTranscript.textContent = "";
+  showSpeechFeedback("", "");
   sm_player.position.set(0, 0.5, 10);
   sm_player.material = color_materials.get("red");
   recordButton.style.setProperty("--ring-color", "red");
@@ -692,6 +692,7 @@ let openingPending = false;
 let deferAppleSpeechStart = true;
 let contextualBiasingUnavailable = false;
 let contextualBiasingConfigured = false;
+let speechFeedbackTimer = null;
 
 function setRecordingIndicator(active) {
   recordButton.style.setProperty("--ring-color", sm_player.material.name);
@@ -731,13 +732,48 @@ function recognizedColor(result) {
   return null;
 }
 
+// The feedback animation is presentation-only; color commands still apply immediately.
+function showSpeechFeedback(message, state) {
+  clearTimeout(speechFeedbackTimer);
+  speechFeedbackTimer = null;
+  speechTranscript.textContent = message;
+  speechTranscript.dataset.state = state;
+}
+
+function speechFailureMessage(error) {
+  const messages = {
+    "no-speech": "No words said — no speech detected.",
+    "aborted": "Recording cancelled.",
+    "audio-capture": "Microphone audio could not be captured.",
+    "not-allowed": "Microphone access denied or blocked.",
+    "service-not-allowed": "Speech recognition service is not allowed.",
+    "network": "Speech recognition network error.",
+    "language-not-supported": "Recognition does not support English (US).",
+    "bad-grammar": "Speech grammar was rejected.",
+    "phrases-not-supported": "Color biasing unsupported — tap again to retry normally."
+  };
+  return messages[error] || ("Speech recognition error: " + error);
+}
+
+function showSpeechOutcome(session, abort) {
+  if (session.feedback) return; // A captured result is already being displayed.
+  const message = session.failure ||
+    (session.noSpeech ? "No words said — no speech detected." :
+      session.speechDetected || session.undetermined ? "Indeterminate — speech could not be recognized." :
+      !session.ready || abort ? "Indeterminate — recording ended without a result." :
+      "No words said — no speech detected.");
+  showSpeechFeedback(message, "error");
+}
+
 function applySpeechColor(session, color) {
   if (session.resultProcessed || !session.transcript || !gameStarted || gameOver) return;
   session.resultProcessed = true;
   if (color && selectColor(color)) {
     console.log("Player color: " + color);
+    session.feedback = { message: 'Heard: "' + session.commandTranscript + '" · Color: ' + color, state: "success" };
   } else {
     console.log("Unknown word: " + session.transcript);
+    session.feedback = { message: 'Heard: "' + session.commandTranscript + '" · Not a supported color', state: "error" };
   }
 }
 
@@ -759,6 +795,7 @@ function finishSpeech(session, { abort = false } = {}) {
   if (session.mode === "record") {
     setMusicDucked(false);
     logVoiceCommand(session, abort);
+    showSpeechOutcome(session, abort);
   }
   if (abort && session.recognition) {
     try { session.recognition.abort(); } catch (error) {
@@ -773,7 +810,10 @@ function finishSpeech(session, { abort = false } = {}) {
 function armSpeechWatchdog(session, duration) {
   clearTimeout(session.watchdog);
   session.watchdog = setTimeout(() => {
-    if (activeSpeech === session) finishSpeech(session, { abort: true });
+    if (activeSpeech === session) {
+      session.failure = session.ready ? "Recognition timed out while processing." : "Microphone did not start in time.";
+      finishSpeech(session, { abort: true });
+    }
   }, duration);
 }
 
@@ -787,13 +827,16 @@ function endSpeechCapture(session) {
   setRecordingStarting(false);
   setRecordingIndicator(false);
   if (!session.recognition || !session.ready) {
+    session.failure = "Recording ended before the microphone was ready.";
     finishSpeech(session, { abort: true });
     return;
   }
+  if (!session.feedback && session.mode === "record") showSpeechFeedback("Processing speech…", "processing");
   try {
     armSpeechWatchdog(session, 1500);
     session.recognition.stop();
   } catch (error) {
+    session.failure = "Could not finish recording" + (error?.name ? " (" + error.name + ")" : "") + ".";
     finishSpeech(session, { abort: true });
   }
 }
@@ -842,6 +885,7 @@ function beginSpeech(session) {
       session.ready = true;
       setRecordingStarting(false);
       setRecordingIndicator(true);
+      showSpeechFeedback("Listening…", "listening");
       clearTimeout(session.watchdog);
       session.listenTimer = setTimeout(() => endSpeechCapture(session), SPEECH_LISTEN_TIMEOUT);
     };
@@ -862,36 +906,58 @@ function beginSpeech(session) {
     };
     speech.onaudiostart = markReady;
     speech.onspeechstart = () => {
-      if (current() && session.mode === "record") session.speechDetected = true;
+      if (current() && session.mode === "record") {
+        session.speechDetected = true;
+        if (!session.feedback && !session.stopping) showSpeechFeedback("Listening… speech detected", "listening");
+      }
+    };
+    speech.onspeechend = () => {
+      if (current() && session.mode === "record" && !session.feedback) showSpeechFeedback("Processing speech…", "processing");
     };
     speech.onnomatch = () => {
-      if (current() && session.mode === "record") session.undetermined = true;
+      if (current() && session.mode === "record") {
+        session.undetermined = true;
+        if (!session.feedback) showSpeechFeedback("Indeterminate — speech could not be recognized.", "error");
+      }
     };
 
     speech.onresult = (event) => {
       if (!current() || session.mode !== "record" || !gameStarted || gameOver) return;
       markReady();
       const result = event.results[event.results.length - 1];
-      if (!result?.length || !result.isFinal) return;
+      if (!result?.length || !result.isFinal || session.resultProcessed) return;
       session.speechDetected = true;
       const commandTranscript = Array.from(event.results, item => item[0]?.transcript?.trim())
         .filter(Boolean).join(" ");
-      if (commandTranscript) {
-        session.commandTranscript = commandTranscript;
-        speechTranscript.textContent = commandTranscript;
-      }
+      if (commandTranscript) session.commandTranscript = commandTranscript;
       const transcript = result[0].transcript.trim();
       if (transcript) {
         session.transcript = transcript;
         spoken_color = '🎙️ Your last words were: "' + transcript + '" ... 🪦';
       }
+      if (!commandTranscript) {
+        session.undetermined = true;
+        return;
+      }
+      showSpeechFeedback('Evaluating: "' + commandTranscript + '"', "evaluating");
       applySpeechColor(session, recognizedColor(result));
+      if (!session.feedback) {
+        session.feedback = { message: 'Heard: "' + commandTranscript + '" · No color recognized', state: "error" };
+      }
+      const confidence = result[0].confidence;
+      if (Number.isFinite(confidence) && confidence > 0 && confidence <= 1) {
+        session.feedback.message += " · Transcript confidence: " + Math.round(confidence * 100) + "%";
+      }
+      speechFeedbackTimer = setTimeout(() => {
+        showSpeechFeedback(session.feedback.message, session.feedback.state);
+      }, 250);
     };
 
     speech.onaudioend = () => {
       if (current() && session.mode === "record") {
         setRecordingIndicator(false);
         setMusicDucked(false);
+        if (!session.feedback && !session.undetermined) showSpeechFeedback("Processing speech…", "processing");
       }
     };
     speech.onend = () => finishSpeech(session);
@@ -904,6 +970,7 @@ function beginSpeech(session) {
       }
       if (event.error === "no-speech") session.noSpeech = true;
       else session.undetermined = true;
+      session.failure = speechFailureMessage(event.error);
       // Older Safari builds may require recognition.start() directly in
       // the gesture. On a permission error, the next tap uses that path.
       if (session.deferred && event.error === "not-allowed") deferAppleSpeechStart = false;
@@ -913,6 +980,7 @@ function beginSpeech(session) {
     speech.start();
   } catch (error) {
     console.log("Could not start speech recognition:", error);
+    session.failure = "Could not start speech recognition" + (error?.name ? " (" + error.name + ")" : "") + ".";
     if (session.deferred) deferAppleSpeechStart = false;
     finishSpeech(session, { abort: true });
   }
@@ -920,10 +988,11 @@ function beginSpeech(session) {
 
 function startSpeech(mode) {
   if (!SpeechRecognition || activeSpeech || gameOver) return;
-  const session = { mode, recognition: null, transcript: "", commandTranscript: "", speechDetected: false, undetermined: false, noSpeech: false, ready: false, stopping: false, resultProcessed: false };
+  const session = { mode, recognition: null, transcript: "", commandTranscript: "", speechDetected: false, undetermined: false, noSpeech: false, ready: false, stopping: false, resultProcessed: false, feedback: null, failure: "" };
   activeSpeech = session;
   armSpeechWatchdog(session, SPEECH_START_TIMEOUT);
   if (mode === "record") {
+    showSpeechFeedback("Starting microphone…", "starting");
     setRecordingStarting(true);
     setMusicDucked(true);
   }
@@ -949,7 +1018,10 @@ function requestRecording() {
 }
 
 function stopRecording() {
-  if (activeSpeech) finishSpeech(activeSpeech, { abort: true });
+  if (activeSpeech) {
+    activeSpeech.failure = "Recording cancelled.";
+    finishSpeech(activeSpeech, { abort: true });
+  }
   setRecordingStarting(false);
   setRecordingIndicator(false);
   setMusicDucked(false);
