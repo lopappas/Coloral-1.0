@@ -681,12 +681,10 @@ console_text.innerHTML = "Colors:" + colorHTML;
 
 const isAppleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const SPEECH_PAUSE_MS = 300;
 const SPEECH_START_TIMEOUT = 4500;
 const SPEECH_LISTEN_TIMEOUT = 2500;
 let activeSpeech = null;
 let openingPending = false;
-let resultTimer = null;
 let deferAppleSpeechStart = true;
 
 function setRecordingIndicator(active) {
@@ -727,20 +725,14 @@ function recognizedColor(result) {
   return null;
 }
 
-function applySpeechColor(session) {
-  if (session.resultQueued || !session.transcript || !gameStarted || gameOver) return;
-  session.resultQueued = true;
-  const color = session.bestColor;
-  clearTimeout(resultTimer);
-  resultTimer = setTimeout(() => {
-    resultTimer = null;
-    if (!gameStarted || gameOver) return;
-    if (color && selectColor(color)) {
-      console.log("Player color: " + color);
-    } else {
-      console.log("Unknown word: " + session.transcript);
-    }
-  }, SPEECH_PAUSE_MS);
+function applySpeechColor(session, color) {
+  if (session.resultProcessed || !session.transcript || !gameStarted || gameOver) return;
+  session.resultProcessed = true;
+  if (color && selectColor(color)) {
+    console.log("Player color: " + color);
+  } else {
+    console.log("Unknown word: " + session.transcript);
+  }
 }
 
 // Log one recognition outcome for each recording, independently of color selection.
@@ -751,7 +743,7 @@ function logVoiceCommand(session, abort) {
   console.log("Voice command: " + outcome);
 }
 
-function finishSpeech(session, { abort = false, acceptResult = true } = {}) {
+function finishSpeech(session, { abort = false } = {}) {
   if (activeSpeech !== session) return;
   activeSpeech = null;
   clearTimeout(session.watchdog);
@@ -761,7 +753,6 @@ function finishSpeech(session, { abort = false, acceptResult = true } = {}) {
   if (session.mode === "record") {
     setMusicDucked(false);
     logVoiceCommand(session, abort);
-    if (acceptResult) applySpeechColor(session);
   }
   if (abort && session.recognition) {
     try { session.recognition.abort(); } catch (error) {
@@ -806,7 +797,7 @@ function beginSpeech(session) {
   try {
     const speech = new SpeechRecognition();
     session.recognition = speech;
-    if (SpeechGrammarList && !isAppleTouch) {
+    if (SpeechGrammarList) {
       try {
         const list = new SpeechGrammarList();
         list.addFromString(grammar, 1);
@@ -815,11 +806,10 @@ function beginSpeech(session) {
         console.info("Speech grammar unavailable:", error);
       }
     }
-    // Ask for a continuous result stream only during the bounded window;
-    // no background microphone or automatic restart between taps.
-    speech.continuous = session.mode === "record";
+    // Listen for one utterance and process only finalized recognition results.
+    speech.continuous = false;
     speech.lang = "en-US";
-    speech.interimResults = session.mode === "record";
+    speech.interimResults = false;
     speech.maxAlternatives = session.mode === "record" ? 3 : 1;
 
     const current = () => activeSpeech === session;
@@ -858,7 +848,7 @@ function beginSpeech(session) {
       if (!current() || session.mode !== "record" || !gameStarted || gameOver) return;
       markReady();
       const result = event.results[event.results.length - 1];
-      if (!result?.length) return;
+      if (!result?.length || !result.isFinal) return;
       session.speechDetected = true;
       const commandTranscript = Array.from(event.results, item => item[0]?.transcript?.trim())
         .filter(Boolean).join(" ");
@@ -868,10 +858,7 @@ function beginSpeech(session) {
         session.transcript = transcript;
         spoken_color = '🎙️ Your last words were: "' + transcript + '" ... 🪦';
       }
-      const color = recognizedColor(result);
-      if (color) session.bestColor = color;
-      // Keep listening until the 2.5-second window ends (or the user
-      // stops early); apply the latest recognized color after capture.
+      applySpeechColor(session, recognizedColor(result));
     };
 
     speech.onaudioend = () => {
@@ -889,20 +876,20 @@ function beginSpeech(session) {
       // Older Safari builds may require recognition.start() directly in
       // the gesture. On a permission error, the next tap uses that path.
       if (session.deferred && event.error === "not-allowed") deferAppleSpeechStart = false;
-      finishSpeech(session, { abort: true, acceptResult: session.mode === "record" && event.error === "no-speech" });
+      finishSpeech(session, { abort: true });
     };
     // This is the only call that opens the speech recognizer's microphone.
     speech.start();
   } catch (error) {
     console.log("Could not start speech recognition:", error);
     if (session.deferred) deferAppleSpeechStart = false;
-    finishSpeech(session, { abort: true, acceptResult: false });
+    finishSpeech(session, { abort: true });
   }
 }
 
 function startSpeech(mode) {
   if (!SpeechRecognition || activeSpeech || gameOver) return;
-  const session = { mode, recognition: null, bestColor: null, transcript: "", commandTranscript: "", speechDetected: false, undetermined: false, noSpeech: false, ready: false, stopping: false, resultQueued: false };
+  const session = { mode, recognition: null, transcript: "", commandTranscript: "", speechDetected: false, undetermined: false, noSpeech: false, ready: false, stopping: false, resultProcessed: false };
   activeSpeech = session;
   armSpeechWatchdog(session, SPEECH_START_TIMEOUT);
   if (mode === "record") {
@@ -926,14 +913,12 @@ function requestRecording() {
     endSpeechCapture(activeSpeech);
     return;
   }
-  if (activeSpeech || resultTimer !== null) return;
+  if (activeSpeech) return;
   startSpeech("record");
 }
 
 function stopRecording() {
-  clearTimeout(resultTimer);
-  resultTimer = null;
-  if (activeSpeech) finishSpeech(activeSpeech, { abort: true, acceptResult: false });
+  if (activeSpeech) finishSpeech(activeSpeech, { abort: true });
   setRecordingStarting(false);
   setRecordingIndicator(false);
   setMusicDucked(false);
